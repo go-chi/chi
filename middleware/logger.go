@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"time"
 )
 
@@ -108,7 +109,7 @@ func (l *DefaultLogFormatter) NewLogEntry(r *http.Request) LogEntry {
 
 	reqID := GetReqID(ctx)
 	if reqID != "" {
-		cW(entry.buf, useColor, nYellow, "[%s] ", reqID)
+		cW(entry.buf, useColor, nYellow, "[%s] ", escapeLog(reqID))
 	}
 	cW(entry.buf, useColor, nCyan, "\"")
 	cW(entry.buf, useColor, bMagenta, "%s ", r.Method)
@@ -117,7 +118,7 @@ func (l *DefaultLogFormatter) NewLogEntry(r *http.Request) LogEntry {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	cW(entry.buf, useColor, nCyan, "%s://%s%s %s\" ", scheme, r.Host, r.RequestURI, r.Proto)
+	cW(entry.buf, useColor, nCyan, "%s://%s%s %s\" ", scheme, r.Host, escapeLog(r.RequestURI), r.Proto)
 
 	entry.buf.WriteString("from ")
 	clientIP := GetClientIP(ctx)
@@ -128,6 +129,12 @@ func (l *DefaultLogFormatter) NewLogEntry(r *http.Request) LogEntry {
 	entry.buf.WriteString(" - ")
 
 	return entry
+}
+
+// escapeLog applies Go string escapes without adding surrounding quotes.
+func escapeLog(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
 }
 
 type defaultLogEntry struct {
