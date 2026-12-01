@@ -120,11 +120,12 @@ func (b *basicWriter) maybeWriteHeader() {
 	}
 }
 
-func (b *basicWriter) flush() {
+func (b *basicWriter) flush() error {
 	b.maybeWriteHeader()
 	if !b.discard {
-		b.ResponseWriter.(http.Flusher).Flush()
+		return http.NewResponseController(b.ResponseWriter).Flush()
 	}
+	return nil
 }
 
 func (b *basicWriter) Status() int {
@@ -153,7 +154,11 @@ type flushWriter struct {
 }
 
 func (f *flushWriter) Flush() {
-	f.basicWriter.flush()
+	_ = f.basicWriter.flush()
+}
+
+func (f *flushWriter) FlushError() error {
+	return f.basicWriter.flush()
 }
 
 var _ http.Flusher = &flushWriter{}
@@ -176,7 +181,11 @@ type flushHijackWriter struct {
 }
 
 func (f *flushHijackWriter) Flush() {
-	f.basicWriter.flush()
+	_ = f.basicWriter.flush()
+}
+
+func (f *flushHijackWriter) FlushError() error {
+	return f.basicWriter.flush()
 }
 
 func (f *flushHijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -196,7 +205,11 @@ type httpFancyWriter struct {
 }
 
 func (f *httpFancyWriter) Flush() {
-	f.basicWriter.flush()
+	_ = f.basicWriter.flush()
+}
+
+func (f *httpFancyWriter) FlushError() error {
+	return f.basicWriter.flush()
 }
 
 func (f *httpFancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -242,7 +255,11 @@ type http2FancyWriter struct {
 }
 
 func (f *http2FancyWriter) Flush() {
-	f.basicWriter.flush()
+	_ = f.basicWriter.flush()
+}
+
+func (f *http2FancyWriter) FlushError() error {
+	return f.basicWriter.flush()
 }
 
 var _ http.Flusher = &http2FancyWriter{}
