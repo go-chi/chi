@@ -150,7 +150,7 @@ func (x *Context) RoutePattern() string {
 	}
 	routePattern := strings.Join(x.RoutePatterns, "")
 	routePattern = replaceWildcards(routePattern)
-	if routePattern != "/" {
+	if routePattern != "/" && len(x.RoutePatterns) > 1 && x.RoutePatterns[len(x.RoutePatterns)-1] == "/" {
 		routePattern = strings.TrimSuffix(routePattern, "//")
 		routePattern = strings.TrimSuffix(routePattern, "/")
 	}
