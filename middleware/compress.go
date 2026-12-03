@@ -259,36 +259,57 @@ func (c *Compressor) selectEncoder(h http.Header, w io.Writer) (io.Writer, strin
 }
 
 func matchAcceptEncoding(accepted []string, encoding string) bool {
+	matchedExact := false
+	exactAccepted := false
+	aliasAccepted := false
+
 	for _, v := range accepted {
 		name, params, _ := strings.Cut(v, ";")
-		if !strings.EqualFold(strings.TrimSpace(name), encoding) {
+		name = strings.TrimSpace(name)
+
+		isExact := strings.EqualFold(name, encoding)
+		// RFC 9110 §8.4.1.3: treat x-gzip as an alias for gzip.
+		isAlias := !isExact && strings.EqualFold(encoding, "gzip") && strings.EqualFold(name, "x-gzip")
+		if !isExact && !isAlias {
 			continue
 		}
 
-		quality := 1.0
-		qualitySeen := false
-		for _, param := range strings.Split(params, ";") {
-			key, value, hasValue := strings.Cut(strings.TrimSpace(param), "=")
-			if !strings.EqualFold(strings.TrimSpace(key), "q") {
-				continue
+		quality := acceptEncodingQuality(params)
+		if isExact {
+			matchedExact = true
+			if quality > 0 {
+				exactAccepted = true
 			}
-			if qualitySeen || !hasValue {
-				quality = 0 // Invalid or duplicate quality parameter.
-				break
-			}
-			parsed, ok := parseAcceptEncodingQuality(strings.TrimSpace(value))
-			if !ok {
-				quality = 0
-				break
-			}
-			quality = parsed
-			qualitySeen = true
-		}
-		if quality > 0 {
-			return true
+		} else if quality > 0 {
+			aliasAccepted = true
 		}
 	}
-	return false
+
+	if matchedExact {
+		return exactAccepted
+	}
+	return aliasAccepted
+}
+
+func acceptEncodingQuality(params string) float64 {
+	quality := 1.0
+	qualitySeen := false
+	for _, param := range strings.Split(params, ";") {
+		key, value, hasValue := strings.Cut(strings.TrimSpace(param), "=")
+		if !strings.EqualFold(strings.TrimSpace(key), "q") {
+			continue
+		}
+		if qualitySeen || !hasValue {
+			return 0 // Invalid or duplicate quality parameter.
+		}
+		parsed, ok := parseAcceptEncodingQuality(strings.TrimSpace(value))
+		if !ok {
+			return 0
+		}
+		quality = parsed
+		qualitySeen = true
+	}
+	return quality
 }
 
 func parseAcceptEncodingQuality(value string) (float64, bool) {
