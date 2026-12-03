@@ -74,6 +74,18 @@ func TestCompressor(t *testing.T) {
 			expectedEncoding:  "gzip",
 		},
 		{
+			name:              "x-gzip is aliased to gzip",
+			path:              "/gethtml",
+			acceptedEncodings: []string{"x-gzip"},
+			expectedEncoding:  "gzip",
+		},
+		{
+			name:              "x-gzip with zero quality falls back to deflate",
+			path:              "/getcss",
+			acceptedEncodings: []string{"x-gzip;q=0", "deflate"},
+			expectedEncoding:  "deflate",
+		},
+		{
 			name:              "gzip is preferred over deflate",
 			path:              "/getcss",
 			acceptedEncodings: []string{"gzip", "deflate"},
@@ -106,6 +118,46 @@ func TestCompressor(t *testing.T) {
 
 		})
 
+	}
+}
+
+func TestMatchAcceptEncoding(t *testing.T) {
+	tests := []struct {
+		name     string
+		accepted []string
+		encoding string
+		want     bool
+	}{
+		{name: "exact match", accepted: []string{"gzip"}, encoding: "gzip", want: true},
+		{name: "case insensitive with whitespace", accepted: []string{" GZIP ; Q=0.5 "}, encoding: "gzip", want: true},
+		{name: "zero quality", accepted: []string{"gzip;q=0"}, encoding: "gzip"},
+		{name: "zero quality with decimals", accepted: []string{"gzip; q=0.000"}, encoding: "gzip"},
+		{name: "positive quality", accepted: []string{"gzip;q=0.001"}, encoding: "gzip", want: true},
+		{name: "encoding is not a substring", accepted: []string{"br"}, encoding: "b"},
+		{name: "encoding suffix is not a match", accepted: []string{"bgzip"}, encoding: "gzip"},
+		{name: "invalid quality", accepted: []string{"gzip;q=invalid"}, encoding: "gzip"},
+		{name: "quality above one", accepted: []string{"gzip;q=1.1"}, encoding: "gzip"},
+		{name: "x-gzip alias for gzip", accepted: []string{"x-gzip"}, encoding: "gzip", want: true},
+		{name: "x-gzip alias case insensitive", accepted: []string{"X-GZIP"}, encoding: "gzip", want: true},
+		{name: "x-gzip alias with zero quality", accepted: []string{"x-gzip;q=0"}, encoding: "gzip"},
+		{name: "x-gzip alias with positive quality", accepted: []string{"x-gzip;q=0.5"}, encoding: "gzip", want: true},
+		{name: "x-gzip alias with whitespace and uppercase quality", accepted: []string{" X-GZIP ; Q=0.5 "}, encoding: "gzip", want: true},
+		{name: "explicit gzip zero quality overrides x-gzip alias", accepted: []string{"gzip;q=0", "x-gzip;q=0.8"}, encoding: "gzip"},
+		{name: "x-gzip alias before explicit gzip zero quality", accepted: []string{"x-gzip;q=0.8", "gzip;q=0"}, encoding: "gzip"},
+		{name: "explicit gzip overrides x-gzip zero quality", accepted: []string{"x-gzip;q=0", "gzip"}, encoding: "gzip", want: true},
+		{name: "explicit gzip before x-gzip zero quality", accepted: []string{"gzip", "x-gzip;q=0"}, encoding: "gzip", want: true},
+		{name: "x-gzip alias with wildcard rejection", accepted: []string{"x-gzip", "*;q=0"}, encoding: "gzip", want: true},
+		{name: "x-gzip zero quality with wildcard", accepted: []string{"x-gzip;q=0", "*"}, encoding: "gzip"},
+		{name: "x-gzip does not match deflate", accepted: []string{"x-gzip"}, encoding: "deflate"},
+		{name: "x-gzip matches explicit x-gzip encoder", accepted: []string{"x-gzip"}, encoding: "x-gzip", want: true},
+		{name: "gzip does not match explicit x-gzip encoder", accepted: []string{"gzip"}, encoding: "x-gzip"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matchAcceptEncoding(tt.accepted, tt.encoding); got != tt.want {
+				t.Errorf("matchAcceptEncoding(%q, %q) = %t, want %t", tt.accepted, tt.encoding, got, tt.want)
+			}
+		})
 	}
 }
 
