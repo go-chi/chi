@@ -86,11 +86,11 @@ func (b *basicWriter) WriteHeader(code int) {
 			b.ResponseWriter.WriteHeader(code)
 		}
 	} else if !b.wroteHeader {
-		b.code = code
-		b.wroteHeader = true
 		if !b.discard {
 			b.ResponseWriter.WriteHeader(code)
 		}
+		b.code = code
+		b.wroteHeader = true
 	}
 }
 

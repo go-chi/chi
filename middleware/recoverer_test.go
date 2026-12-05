@@ -75,6 +75,25 @@ func TestRecovererNoColor(t *testing.T) {
 	}
 }
 
+func TestRecovererAfterInvalidStatus(t *testing.T) {
+	oldRecovererErrorWriter := recovererErrorWriter
+	defer func() { recovererErrorWriter = oldRecovererErrorWriter }()
+	recovererErrorWriter = &bytes.Buffer{}
+
+	r := chi.NewRouter()
+	r.Use(RequestLogger(&DefaultLogFormatter{Logger: testPrintLogger{}, NoColor: true}))
+	r.Use(Recoverer)
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(0)
+	})
+
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	res, _ := testRequest(t, ts, "GET", "/", nil)
+	assertEqual(t, res.StatusCode, http.StatusInternalServerError)
+}
+
 func TestRecovererAbortHandler(t *testing.T) {
 	defer func() {
 		rcv := recover()
