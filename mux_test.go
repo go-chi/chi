@@ -1693,17 +1693,34 @@ func TestMuxRegexp3(t *testing.T) {
 
 func TestMuxRegexpSuffixSlash(t *testing.T) {
 	r := NewRouter()
-	r.Get("/re/{name:[^.]+}.json", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(URLParam(r, "name")))
-	})
-	ts := httptest.NewServer(r)
-	defer ts.Close()
-
-	if _, body := testRequest(t, ts, "GET", "/re/a.json", nil); body != "a" {
-		t.Fatalf("expected 'a', got %q", body)
+	reportMatch := func(handler string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			params := RouteContext(r.Context()).URLParams
+			fmt.Fprintf(w, "%s: %q = %q", handler, params.Keys, params.Values)
+		}
 	}
-	if resp, _ := testRequest(t, ts, "GET", "/re/a/b.json", nil); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d", resp.StatusCode)
+	r.Get("/re/{name:[^.]+}.json", reportMatch("flat"))
+	r.Get("/re/{category}/{id:[^.]+}.json", reportMatch("nested"))
+	r.Get("/assets/{path:[a-z/]+}.css", reportMatch("asset"))
+
+	for _, tt := range []struct {
+		name   string
+		path   string
+		status int
+		body   string
+	}{
+		{"single segment", "/re/a.json", http.StatusOK, `flat: ["name"] = ["a"]`},
+		{"deeper route fallback", "/re/a/b.json", http.StatusOK, `nested: ["category" "id"] = ["a" "b"]`},
+		{"slash-capable regexp single segment", "/assets/style.css", http.StatusOK, `asset: ["path"] = ["style"]`},
+		{"slash-capable regexp stops at boundary", "/assets/theme/dark.css", http.StatusNotFound, "404 page not found\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if body := rec.Body.String(); rec.Code != tt.status || body != tt.body {
+				t.Errorf("response = %d %q, want %d %q", rec.Code, body, tt.status, tt.body)
+			}
+		})
 	}
 }
 
