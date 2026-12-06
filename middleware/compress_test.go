@@ -221,6 +221,47 @@ func TestCompressorRegistrationNormalization(t *testing.T) {
 	})
 }
 
+func TestCompressorBlankRegistration(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		types       []string
+		contentType string
+		encoding    string
+	}{
+		{name: "blank registration", types: []string{" \t"}},
+		{name: "empty registration", types: []string{""}},
+		{name: "blank response type", types: []string{"", " "}, contentType: " \t"},
+		{name: "no default fallback", types: []string{"", " "}, contentType: "text/html"},
+		{name: "normalized match with blanks", types: []string{"", " \t", " Text/HTML "}, contentType: "Text/HTML ; charset=UTF-8", encoding: "gzip"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewCompressor(5, tt.types...).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.contentType != "" {
+					w.Header().Set("Content-Type", tt.contentType)
+				}
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, "textstring")
+			}))
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			resp := rec.Result()
+			if got := resp.Header.Get("Content-Encoding"); got != tt.encoding {
+				t.Errorf("Content-Encoding = %q, want %q", got, tt.encoding)
+			}
+			if got := resp.Header.Get("Content-Type"); got != tt.contentType {
+				t.Errorf("Content-Type = %q, want %q", got, tt.contentType)
+			}
+			if got := decodeResponseBody(t, resp); got != "textstring" {
+				t.Errorf("body = %q, want %q", got, "textstring")
+			}
+		})
+	}
+}
+
 func TestCompressorWildcards(t *testing.T) {
 	tests := []struct {
 		name       string

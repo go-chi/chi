@@ -78,6 +78,9 @@ func NewCompressor(level int, types ...string) *Compressor {
 		for _, t := range types {
 			orig := t
 			t = strings.ToLower(strings.TrimSpace(t))
+			if t == "" {
+				continue
+			}
 			if strings.Contains(strings.TrimSuffix(t, "/*"), "*") {
 				panic(fmt.Sprintf("middleware/compress: Unsupported content-type wildcard pattern '%s'. Only '<type>/*' supported", orig))
 			}
