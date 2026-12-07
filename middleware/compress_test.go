@@ -393,3 +393,48 @@ func decodeResponseBody(t *testing.T, resp *http.Response) string {
 
 	return string(respBody)
 }
+
+type flushErrorRecorder struct {
+	*httptest.ResponseRecorder
+	err error
+}
+
+func (w *flushErrorRecorder) FlushError() error {
+	w.Flush()
+	return w.err
+}
+
+func TestCompressFlushError(t *testing.T) {
+	for _, encoding := range []string{"identity", "gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			want := io.ErrClosedPipe
+			rec := &flushErrorRecorder{httptest.NewRecorder(), want}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", encoding)
+			Compress(5)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				if _, err := io.WriteString(w, "hello"); err != nil {
+					t.Fatal(err)
+				}
+				if got := http.NewResponseController(w).Flush(); got != want {
+					t.Errorf("Flush() = %v, want %v", got, want)
+				}
+			})).ServeHTTP(rec, req)
+		})
+	}
+}
+
+type failingFlushEncoder struct{ io.Writer }
+
+func (failingFlushEncoder) Flush() error { return io.ErrShortWrite }
+
+func TestCompressEncoderFlushError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	cw := &compressResponseWriter{ResponseWriter: rec, w: failingFlushEncoder{rec}, compressible: true}
+	if got := http.NewResponseController(cw).Flush(); got != io.ErrShortWrite {
+		t.Errorf("Flush() = %v, want %v", got, io.ErrShortWrite)
+	}
+	if rec.Flushed {
+		t.Error("flushed transport after encoder failure")
+	}
+}

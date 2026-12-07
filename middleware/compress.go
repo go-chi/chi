@@ -361,19 +361,25 @@ type compressFlusher interface {
 }
 
 func (cw *compressResponseWriter) Flush() {
-	if f, ok := cw.writer().(http.Flusher); ok {
-		f.Flush()
-	}
-	// If the underlying writer has a compression flush signature,
-	// call this Flush() method instead
-	if f, ok := cw.writer().(compressFlusher); ok {
-		f.Flush()
+	_ = cw.FlushError()
+}
 
-		// Also flush the underlying response writer
-		if f, ok := cw.ResponseWriter.(http.Flusher); ok {
+// FlushError lets http.ResponseController observe encoder and transport errors.
+func (cw *compressResponseWriter) FlushError() error {
+	if cw.compressible {
+		switch f := cw.w.(type) {
+		case compressFlusher:
+			if err := f.Flush(); err != nil {
+				return err
+			}
+		case http.Flusher:
 			f.Flush()
+			return nil
+		default:
+			return http.ErrNotSupported
 		}
 	}
+	return http.NewResponseController(cw.ResponseWriter).Flush()
 }
 
 func (cw *compressResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
