@@ -8,16 +8,26 @@ import (
 // RouteHeaders is a neat little header-based router that allows you to direct
 // the flow of a request through a middleware stack based on a request header.
 //
+// Host rules match Request.Host, including any port. Use lowercase patterns
+// and include the port if it is present in the authority you want to match.
+// When upgrading from the earlier example, remove the rule that passes the
+// main router back to itself through middleware.New.
+//
 // For example, lets say you'd like to setup multiple routers depending on the
 // request Host header, you could then do something as so:
 //
 //	r := chi.NewRouter()
 //	rSubdomain := chi.NewRouter()
+//
+//	// Requests matching "*.example.com" go to rSubdomain, others fall through to r.
 //	r.Use(middleware.RouteHeaders().
-//		Route("Host", "example.com", middleware.New(r)).
 //		Route("Host", "*.example.com", middleware.New(rSubdomain)).
 //		Handler)
+//
+//	// Define routes on the main router (handles non-subdomain requests)
 //	r.Get("/", h)
+//
+//	// Define routes on the subdomain router
 //	rSubdomain.Get("/", h2)
 //
 // Another example, imagine you want to setup multiple CORS handlers, where for
@@ -84,7 +94,12 @@ func (hr HeaderRouter) Handler(next http.Handler) http.Handler {
 
 		// find first matching header route, and continue
 		for header, matchers := range hr {
-			headerValue := r.Header.Get(header)
+			var headerValue string
+			if strings.EqualFold(header, "Host") {
+				headerValue = r.Host
+			} else {
+				headerValue = r.Header.Get(header)
+			}
 			if headerValue == "" {
 				continue
 			}
