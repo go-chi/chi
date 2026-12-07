@@ -126,6 +126,24 @@ func TestCompressor(t *testing.T) {
 			acceptedEncodings: []string{"gzip"},
 			expectedEncoding:  "gzip",
 		},
+		{
+			name:              "gzip rejected with q=0 returns no encoding",
+			path:              "/gethtml",
+			acceptedEncodings: []string{"gzip;q=0"},
+			expectedEncoding:  "",
+		},
+		{
+			name:              "bgzip does not match gzip",
+			path:              "/gethtml",
+			acceptedEncodings: []string{"bgzip"},
+			expectedEncoding:  "",
+		},
+		{
+			name:              "deflate used when gzip rejected with q=0",
+			path:              "/getcss",
+			acceptedEncodings: []string{"gzip;q=0, deflate"},
+			expectedEncoding:  "deflate",
+		},
 	}
 
 	for _, tc := range tests {
