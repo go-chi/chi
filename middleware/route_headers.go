@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // RouteHeaders is a neat little header-based router that allows you to direct
@@ -133,6 +135,25 @@ func (hr HeaderRouter) Handler(next http.Handler) http.Handler {
 		}
 		matcher[0].Middleware(next).ServeHTTP(w, r)
 	})
+}
+
+// StatefulHandler snapshots the routes and creates each middleware on its first
+// match. Later matches reuse the same middleware instance. Each call creates an
+// independent set of handlers.
+func (hr HeaderRouter) StatefulHandler(next http.Handler) http.Handler {
+	routes := make(HeaderRouter, len(hr))
+	for header, matchers := range hr {
+		routes[header] = slices.Clone(matchers)
+		for i := range routes[header] {
+			route := &routes[header][i]
+			route.MatchAny = slices.Clone(route.MatchAny)
+			if middleware := route.Middleware; middleware != nil {
+				handler := sync.OnceValue(func() http.Handler { return middleware(next) })
+				route.Middleware = func(http.Handler) http.Handler { return handler() }
+			}
+		}
+	}
+	return routes.Handler(next)
 }
 
 type HeaderRoute struct {
