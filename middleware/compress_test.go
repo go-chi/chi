@@ -152,13 +152,28 @@ func TestMatchAcceptEncoding(t *testing.T) {
 	}{
 		{name: "exact match", accepted: []string{"gzip"}, encoding: "gzip", want: true},
 		{name: "case insensitive with whitespace", accepted: []string{" GZIP ; Q=0.5 "}, encoding: "gzip", want: true},
+		{name: "whitespace around equals", accepted: []string{"\tGZIP ; Q \t= \t1.000\t"}, encoding: "gzip", want: true},
 		{name: "zero quality", accepted: []string{"gzip;q=0"}, encoding: "gzip"},
+		{name: "zero quality with dot", accepted: []string{"gzip;q=0."}, encoding: "gzip"},
 		{name: "zero quality with decimals", accepted: []string{"gzip; q=0.000"}, encoding: "gzip"},
 		{name: "positive quality", accepted: []string{"gzip;q=0.001"}, encoding: "gzip", want: true},
+		{name: "one with dot", accepted: []string{"gzip;q=1."}, encoding: "gzip", want: true},
 		{name: "encoding is not a substring", accepted: []string{"br"}, encoding: "b"},
 		{name: "encoding suffix is not a match", accepted: []string{"bgzip"}, encoding: "gzip"},
+		{name: "encoding prefix is not a match", accepted: []string{"gzipper"}, encoding: "gzip"},
+		{name: "custom token punctuation", accepted: []string{"My-Coding+1"}, encoding: "my-coding+1", want: true},
+		{name: "invalid token punctuation", accepted: []string{"bad/coding"}, encoding: "bad/coding"},
+		{name: "Unicode lookalike", accepted: []string{"ſtatic"}, encoding: "static"},
+		{name: "non-ASCII whitespace", accepted: []string{"gzip\u00a0"}, encoding: "gzip"},
 		{name: "invalid quality", accepted: []string{"gzip;q=invalid"}, encoding: "gzip"},
 		{name: "quality above one", accepted: []string{"gzip;q=1.1"}, encoding: "gzip"},
+		{name: "bare quality parameter", accepted: []string{"gzip;q"}, encoding: "gzip"},
+		{name: "empty parameter", accepted: []string{"gzip;"}, encoding: "gzip"},
+		{name: "unknown parameter", accepted: []string{"gzip;level=1"}, encoding: "gzip"},
+		{name: "duplicate quality parameters", accepted: []string{"gzip;q=1;q=0.5"}, encoding: "gzip"},
+		{name: "malformed member cannot veto valid member", accepted: []string{"gzip;q=0;q=1", "gzip"}, encoding: "gzip", want: true},
+		{name: "zero vetoes earlier positive", accepted: []string{"gzip", "gzip;q=0"}, encoding: "gzip"},
+		{name: "zero vetoes later positive", accepted: []string{"gzip;q=0, GZIP;q=1"}, encoding: "gzip"},
 		{name: "x-gzip alias for gzip", accepted: []string{"x-gzip"}, encoding: "gzip", want: true},
 		{name: "x-gzip alias case insensitive", accepted: []string{"X-GZIP"}, encoding: "gzip", want: true},
 		{name: "x-gzip alias with zero quality", accepted: []string{"x-gzip;q=0"}, encoding: "gzip"},
@@ -168,16 +183,76 @@ func TestMatchAcceptEncoding(t *testing.T) {
 		{name: "x-gzip alias before explicit gzip zero quality", accepted: []string{"x-gzip;q=0.8", "gzip;q=0"}, encoding: "gzip"},
 		{name: "explicit gzip overrides x-gzip zero quality", accepted: []string{"x-gzip;q=0", "gzip"}, encoding: "gzip", want: true},
 		{name: "explicit gzip before x-gzip zero quality", accepted: []string{"gzip", "x-gzip;q=0"}, encoding: "gzip", want: true},
+		{name: "malformed gzip does not suppress alias", accepted: []string{"gzip;q=no", "x-gzip"}, encoding: "gzip", want: true},
+		{name: "alias zero vetoes positive alias", accepted: []string{"x-gzip, X-GZIP;q=0"}, encoding: "gzip"},
 		{name: "x-gzip alias with wildcard rejection", accepted: []string{"x-gzip", "*;q=0"}, encoding: "gzip", want: true},
 		{name: "x-gzip zero quality with wildcard", accepted: []string{"x-gzip;q=0", "*"}, encoding: "gzip"},
 		{name: "x-gzip does not match deflate", accepted: []string{"x-gzip"}, encoding: "deflate"},
 		{name: "x-gzip matches explicit x-gzip encoder", accepted: []string{"x-gzip"}, encoding: "x-gzip", want: true},
 		{name: "gzip does not match explicit x-gzip encoder", accepted: []string{"gzip"}, encoding: "x-gzip"},
+		{name: "compress does not match explicit x-compress encoder", accepted: []string{"compress"}, encoding: "x-compress"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := matchAcceptEncoding(tt.accepted, tt.encoding); got != tt.want {
 				t.Errorf("matchAcceptEncoding(%q, %q) = %t, want %t", tt.accepted, tt.encoding, got, tt.want)
+			}
+		})
+	}
+
+	for _, quality := range []string{".5", "-0", "+1", "0.5000", "1.0000", "1e0", "NaN", "Inf", "0x1p0", "０"} {
+		if matchAcceptEncoding([]string{"gzip;q=" + quality}, "gzip") {
+			t.Errorf("matched gzip with malformed qvalue %q", quality)
+		}
+	}
+}
+
+func TestCompressorAcceptEncoding(t *testing.T) {
+	const body = "encodable response"
+	compressor := NewCompressor(5)
+	// Use a pass-through writer to test selection for the optional custom coding.
+	compressor.SetEncoder("compress", func(w io.Writer, level int) io.Writer { return w })
+	handler := compressor.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, body)
+	}))
+
+	for _, tt := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"absent header", nil, ""},
+		{"empty header", []string{""}, ""},
+		{"wildcard only", []string{"*"}, ""},
+		{"identity only", []string{"identity"}, ""},
+		{"unsupported token", []string{"bgzip"}, ""},
+		{"refused coding", []string{"gzip;q=0."}, ""},
+		{"exact weighted coding", []string{" GZIP ; Q = 0.001"}, "gzip"},
+		{"malformed member ignored", []string{"gzip;q=.5, deflate"}, "deflate"},
+		{"later line accepted", []string{"unknown", "gzip"}, "gzip"},
+		{"combined refusal", []string{"gzip, GZIP;q=0, deflate"}, "deflate"},
+		{"repeated line refusal", []string{"gzip", "GZIP;q=0", "deflate"}, "deflate"},
+		{"legacy gzip", []string{"X-GZIP"}, "gzip"},
+		{"canonical refusal wins", []string{"x-gzip", "gzip;q=0", "deflate"}, "deflate"},
+		{"configured encoder order", []string{"gzip;q=1, compress;q=0.001"}, "compress"},
+		{"legacy custom compress", []string{"X-COMPRESS"}, "compress"},
+		{"canonical custom refusal wins", []string{"x-compress, compress;q=0"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, line := range tt.lines {
+				req.Header.Add("Accept-Encoding", line)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			resp := rec.Result()
+			if got := resp.Header.Get("Content-Encoding"); got != tt.want {
+				resp.Body.Close()
+				t.Fatalf("Content-Encoding = %q, want %q", got, tt.want)
+			}
+			if got := decodeResponseBody(t, resp); got != body {
+				t.Errorf("body = %q, want %q", got, body)
 			}
 		})
 	}

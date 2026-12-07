@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -36,6 +35,12 @@ var defaultCompressibleContentTypes = []string{
 // body of a given content types to a data format based
 // on Accept-Encoding request header. It uses a given
 // compression level.
+//
+// Only explicitly accepted codings are selected, most recently registered first.
+// Invalid list members are ignored. A valid q=0 overrides any positive weights
+// for the same coding name.
+// For gzip and compress, a valid canonical entry takes precedence over its
+// legacy x- alias.
 //
 // NOTE: make sure to set the Content-Type header on your response
 // otherwise this middleware will not compress the response body. For ex, in
@@ -235,11 +240,7 @@ func (c *Compressor) Handler(next http.Handler) http.Handler {
 
 // selectEncoder returns the encoder, the name of the encoder, and a closer function.
 func (c *Compressor) selectEncoder(h http.Header, w io.Writer) (io.Writer, string, func()) {
-	header := h.Get("Accept-Encoding")
-
-	// Parse the names of all accepted algorithms from the header.
-	accepted := strings.Split(strings.ToLower(header), ",")
-
+	accepted := h.Values("Accept-Encoding")
 	// Find supported encoder by accepted list by precedence
 	for _, name := range c.encodingPrecedence {
 		if matchAcceptEncoding(accepted, name) {
@@ -264,76 +265,96 @@ func (c *Compressor) selectEncoder(h http.Header, w io.Writer) (io.Writer, strin
 }
 
 func matchAcceptEncoding(accepted []string, encoding string) bool {
-	matchedExact := false
-	exactAccepted := false
-	aliasAccepted := false
+	// RFC 9110 §8.4.1 defines legacy aliases for these codings.
+	var alias string
+	switch encoding {
+	case "gzip":
+		alias = "x-gzip"
+	case "compress":
+		alias = "x-compress"
+	}
 
-	for _, v := range accepted {
-		name, params, _ := strings.Cut(v, ";")
-		name = strings.TrimSpace(name)
+	var exactAccepted, aliasAccepted, aliasRefused bool
+	for _, line := range accepted {
+		for line != "" {
+			var member string
+			member, line, _ = strings.Cut(line, ",")
+			name, weight, weighted := strings.Cut(member, ";")
+			name = strings.Trim(name, " \t")
+			exact := matchCodingToken(name, encoding)
+			if !exact && (alias == "" || !matchCodingToken(name, alias)) {
+				continue
+			}
 
-		isExact := strings.EqualFold(name, encoding)
-		// RFC 9110 §8.4.1.3: treat x-gzip as an alias for gzip.
-		isAlias := !isExact && strings.EqualFold(encoding, "gzip") && strings.EqualFold(name, "x-gzip")
-		if !isExact && !isAlias {
-			continue
-		}
-
-		quality := acceptEncodingQuality(params)
-		if isExact {
-			matchedExact = true
-			if quality > 0 {
+			positive := true
+			if weighted {
+				var valid bool
+				positive, valid = parseEncodingWeight(weight)
+				if !valid {
+					continue
+				}
+			}
+			if exact {
+				if !positive {
+					return false
+				}
 				exactAccepted = true
+			} else if positive {
+				aliasAccepted = true
+			} else {
+				aliasRefused = true
 			}
-		} else if quality > 0 {
-			aliasAccepted = true
 		}
 	}
-
-	if matchedExact {
-		return exactAccepted
-	}
-	return aliasAccepted
+	return exactAccepted || (aliasAccepted && !aliasRefused)
 }
 
-func acceptEncodingQuality(params string) float64 {
-	quality := 1.0
-	qualitySeen := false
-	for _, param := range strings.Split(params, ";") {
-		key, value, hasValue := strings.Cut(strings.TrimSpace(param), "=")
-		if !strings.EqualFold(strings.TrimSpace(key), "q") {
+// matchCodingToken compares an HTTP token with a lowercase encoder name.
+func matchCodingToken(token, encoding string) bool {
+	if token == "" || len(token) != len(encoding) {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != encoding[i] {
+			return false
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
 			continue
 		}
-		if qualitySeen || !hasValue {
-			return 0 // Invalid or duplicate quality parameter.
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		default:
+			return false
 		}
-		parsed, ok := parseAcceptEncodingQuality(strings.TrimSpace(value))
-		if !ok {
-			return 0
-		}
-		quality = parsed
-		qualitySeen = true
 	}
-	return quality
+	return true
 }
 
-func parseAcceptEncodingQuality(value string) (float64, bool) {
-	integer, fraction, hasFraction := strings.Cut(value, ".")
-	if integer != "0" && integer != "1" {
-		return 0, false
+// parseEncodingWeight reports whether the single weight is positive and valid.
+func parseEncodingWeight(weight string) (positive, valid bool) {
+	key, value, found := strings.Cut(weight, "=")
+	key = strings.Trim(key, " \t")
+	if !found || (key != "q" && key != "Q") {
+		return false, false
 	}
-	if hasFraction {
-		if len(fraction) > 3 {
-			return 0, false
-		}
-		for _, digit := range fraction {
-			if digit < '0' || digit > '9' || (integer == "1" && digit != '0') {
-				return 0, false
-			}
-		}
+
+	integer, fraction, _ := strings.Cut(strings.Trim(value, " \t"), ".")
+	if (integer != "0" && integer != "1") || len(fraction) > 3 {
+		return false, false
 	}
-	parsed, err := strconv.ParseFloat(value, 64)
-	return parsed, err == nil
+	positive = integer == "1"
+	for i := 0; i < len(fraction); i++ {
+		digit := fraction[i]
+		if digit < '0' || digit > '9' || (integer == "1" && digit != '0') {
+			return false, false
+		}
+		positive = positive || digit != '0'
+	}
+	return positive, true
 }
 
 // An EncoderFunc is a function that wraps the provided io.Writer with a
