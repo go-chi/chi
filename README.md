@@ -40,6 +40,14 @@ go get -u github.com/go-chi/chi/v5
 * **No external dependencies** - plain ol' Go stdlib + net/http
 
 
+### How a matched request reaches a handler
+
+![How a matched request reaches a handler](docs/diagrams/request-path.svg)
+
+A successful matched request in one Mux. Middleware may stop processing; error routes, nested routers and response unwinding are omitted. Arrows show the forward handler call path, not separate services.
+
+[Editable source](docs/diagrams/request-path.yaml) · [Source references and regeneration](docs/diagrams/request-path.md)
+
 ## Examples
 
 See [_examples/](https://github.com/go-chi/chi/blob/master/_examples/) for a variety of examples.

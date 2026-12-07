@@ -1,0 +1,18 @@
+# Source-linked documentation proposal; see request-path.md.
+canvas: {background: "#ffffff"}
+theme:
+  text: {size: 28, color: "#17251F"}
+  palette: {top: "#9ACFBC", left: "#4A887A", right: "#7EAD9F"}
+nodes:
+  scene:
+    shape: composite
+    layout: {mode: auto, gap: 1.2}
+    parts:
+      - {"id": "request", "shape": "rectangle", "label": "HTTP request", "style": {"text": {"size": 28, "family": "Source Sans Pro"}}, "geom": {"w": 192, "d": 90, "h": 20}}
+      - {"id": "middlewares", "shape": "rectangle", "label": "Middleware chain", "style": {"text": {"size": 28, "family": "Source Sans Pro"}}, "geom": {"w": 256, "d": 90, "h": 20}}
+      - {"id": "router", "shape": "rectangle", "label": "Route lookup", "style": {"text": {"size": 28, "family": "Source Sans Pro"}}, "geom": {"w": 192, "d": 90, "h": 20}}
+      - {"id": "handler", "shape": "rectangle", "label": "Matched handler", "style": {"text": {"size": 28, "family": "Source Sans Pro"}}, "geom": {"w": 240, "d": 90, "h": 20}}
+    connectors:
+      - {"from": "request", "to": "middlewares", "routing": "orthogonal", "arrow": "triangle"}
+      - {"from": "middlewares", "to": "router", "routing": "orthogonal", "arrow": "triangle"}
+      - {"from": "router", "to": "handler", "routing": "orthogonal", "arrow": "triangle"}
