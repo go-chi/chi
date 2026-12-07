@@ -13,6 +13,15 @@ import (
 // NewWrapResponseWriter wraps an http.ResponseWriter, returning a proxy that allows you to
 // hook into various parts of the response process.
 func NewWrapResponseWriter(w http.ResponseWriter, protoMajor int) WrapResponseWriter {
+	return newWrapResponseWriter(w, protoMajor)
+}
+
+type wrappedResponseWriter interface {
+	WrapResponseWriter
+	canInferStatus() bool
+}
+
+func newWrapResponseWriter(w http.ResponseWriter, protoMajor int) wrappedResponseWriter {
 	_, fl := w.(http.Flusher)
 
 	bw := basicWriter{ResponseWriter: w}
@@ -78,6 +87,19 @@ type basicWriter struct {
 	bytes       int
 	wroteHeader bool
 	discard     bool
+	untracked   bool
+}
+
+func (b *basicWriter) canInferStatus() bool {
+	return !b.untracked && !b.discard
+}
+
+func (b *basicWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := b.ResponseWriter.(http.Hijacker).Hijack()
+	if err == nil {
+		b.untracked = true
+	}
+	return conn, rw, err
 }
 
 func (b *basicWriter) WriteHeader(code int) {
@@ -140,6 +162,8 @@ func (b *basicWriter) Tee(w io.Writer) {
 }
 
 func (b *basicWriter) Unwrap() http.ResponseWriter {
+	// Subsequent writes or hijacks may bypass the wrapper.
+	b.untracked = true
 	return b.ResponseWriter
 }
 
@@ -164,8 +188,7 @@ type hijackWriter struct {
 }
 
 func (f *hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hj := f.basicWriter.ResponseWriter.(http.Hijacker)
-	return hj.Hijack()
+	return f.basicWriter.hijack()
 }
 
 var _ http.Hijacker = &hijackWriter{}
@@ -180,8 +203,7 @@ func (f *flushHijackWriter) Flush() {
 }
 
 func (f *flushHijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hj := f.basicWriter.ResponseWriter.(http.Hijacker)
-	return hj.Hijack()
+	return f.basicWriter.hijack()
 }
 
 var _ http.Flusher = &flushHijackWriter{}
@@ -200,8 +222,7 @@ func (f *httpFancyWriter) Flush() {
 }
 
 func (f *httpFancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hj := f.basicWriter.ResponseWriter.(http.Hijacker)
-	return hj.Hijack()
+	return f.basicWriter.hijack()
 }
 
 func (f *http2FancyWriter) Push(target string, opts *http.PushOptions) error {

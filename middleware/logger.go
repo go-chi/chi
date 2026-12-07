@@ -45,14 +45,21 @@ func RequestLogger(f LogFormatter) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			entry := f.NewLogEntry(r)
-			ww := NewWrapResponseWriter(w, r.ProtoMajor)
+			ww := newWrapResponseWriter(w, r.ProtoMajor)
 
 			t1 := time.Now()
+			completed := false
 			defer func() {
-				entry.Write(ww.Status(), ww.BytesWritten(), ww.Header(), time.Since(t1), nil)
+				status := ww.Status()
+				if status == 0 && completed && ww.canInferStatus() {
+					// net/http sends an implicit 200 after a normal return.
+					status = http.StatusOK
+				}
+				entry.Write(status, ww.BytesWritten(), ww.Header(), time.Since(t1), nil)
 			}()
 
 			next.ServeHTTP(ww, WithLogEntry(r, entry))
+			completed = true
 		}
 		return http.HandlerFunc(fn)
 	}
