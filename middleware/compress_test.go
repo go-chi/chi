@@ -7,11 +7,48 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 )
+
+func TestCompressVariesOnAcceptEncodingForBothRepresentations(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		acceptEncoding string
+		contentType    string
+		wantEncoding   string
+		wantVary       []string
+	}{
+		{"header absent", "", "text/plain", "", []string{"Origin", "Accept-Encoding"}},
+		{"identity requested", "identity", "text/plain", "", []string{"Origin", "Accept-Encoding"}},
+		{"gzip requested", "gzip", "text/plain", "gzip", []string{"Origin", "Accept-Encoding"}},
+		{"ineligible content type", "gzip", "image/png", "", []string{"Origin"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := Compress(5, "text/plain")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.Header().Set("Vary", "Origin")
+				_, _ = io.WriteString(w, "body")
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/resource", nil)
+			if tc.acceptEncoding != "" {
+				req.Header.Set("Accept-Encoding", tc.acceptEncoding)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			headers := rec.Result().Header
+			if got := headers.Values("Vary"); !slices.Equal(got, tc.wantVary) {
+				t.Errorf("Vary = %v, want %v", got, tc.wantVary)
+			}
+			if got := headers.Get("Content-Encoding"); got != tc.wantEncoding {
+				t.Errorf("Content-Encoding = %q, want %q", got, tc.wantEncoding)
+			}
+		})
+	}
+}
 
 func TestCompressor(t *testing.T) {
 	r := chi.NewRouter()
