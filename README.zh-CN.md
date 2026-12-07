@@ -492,7 +492,7 @@ r.With(middleware.Deprecation(deprecatedAt), middleware.Sunset(sunsetAt)).Get("/
 
 ### 更多中间件与扩展包
 
-更多扩展包请参见 https://github.com/go-chi。
+更多扩展包请参见 [go-chi](https://github.com/go-chi)。
 
 --------------------------------------------------------------------------------------------------------------------
 | 包                                                 | 描述                                                        |
