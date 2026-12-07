@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,24 +23,26 @@ func (r *readerFromRecorder) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(r.ResponseRecorder.Body, src)
 }
 
+var flushWriterVariants = []struct {
+	name string
+	wrap func(http.ResponseWriter) WrapResponseWriter
+}{
+	{"flushWriter", func(w http.ResponseWriter) WrapResponseWriter {
+		return &flushWriter{basicWriter{ResponseWriter: w}}
+	}},
+	{"flushHijackWriter", func(w http.ResponseWriter) WrapResponseWriter {
+		return &flushHijackWriter{basicWriter{ResponseWriter: w}}
+	}},
+	{"httpFancyWriter", func(w http.ResponseWriter) WrapResponseWriter {
+		return &httpFancyWriter{basicWriter{ResponseWriter: w}}
+	}},
+	{"http2FancyWriter", func(w http.ResponseWriter) WrapResponseWriter {
+		return &http2FancyWriter{basicWriter{ResponseWriter: w}}
+	}},
+}
+
 func TestWrapResponseWriterStatusWhenFlushed(t *testing.T) {
-	for _, writer := range []struct {
-		name string
-		wrap func(http.ResponseWriter) WrapResponseWriter
-	}{
-		{"flushWriter", func(w http.ResponseWriter) WrapResponseWriter {
-			return &flushWriter{basicWriter{ResponseWriter: w}}
-		}},
-		{"flushHijackWriter", func(w http.ResponseWriter) WrapResponseWriter {
-			return &flushHijackWriter{basicWriter{ResponseWriter: w}}
-		}},
-		{"httpFancyWriter", func(w http.ResponseWriter) WrapResponseWriter {
-			return &httpFancyWriter{basicWriter{ResponseWriter: w}}
-		}},
-		{"http2FancyWriter", func(w http.ResponseWriter) WrapResponseWriter {
-			return &http2FancyWriter{basicWriter{ResponseWriter: w}}
-		}},
-	} {
+	for _, writer := range flushWriterVariants {
 		t.Run(writer.name, func(t *testing.T) {
 			for _, status := range []struct {
 				name string
@@ -109,6 +112,55 @@ func TestWrapResponseWriterStatusWhenFlushed(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+type flushErrorRecorder struct {
+	*httptest.ResponseRecorder
+	err   error
+	calls int
+}
+
+func (r *flushErrorRecorder) FlushError() error {
+	r.calls++
+	return r.err
+}
+
+func TestWrapResponseWriterPreservesFlushError(t *testing.T) {
+	flushErr := errors.New("flush failed")
+	for _, writer := range flushWriterVariants {
+		t.Run(writer.name, func(t *testing.T) {
+			t.Run("flush-error", func(t *testing.T) {
+				original := &flushErrorRecorder{ResponseRecorder: &httptest.ResponseRecorder{}, err: flushErr}
+				wrap := writer.wrap(original)
+				if err := http.NewResponseController(wrap).Flush(); err != flushErr {
+					t.Errorf("Flush() = %v, want %v", err, flushErr)
+				}
+				assertEqual(t, http.StatusOK, wrap.Status())
+				assertEqual(t, http.StatusOK, original.Code)
+				assertEqual(t, 1, original.calls)
+				assertEqual(t, false, original.Flushed)
+			})
+
+			t.Run("discard", func(t *testing.T) {
+				original := &flushErrorRecorder{ResponseRecorder: &httptest.ResponseRecorder{}, err: flushErr}
+				wrap := writer.wrap(original)
+				wrap.Discard()
+				assertNoError(t, http.NewResponseController(wrap).Flush())
+				assertEqual(t, http.StatusOK, wrap.Status())
+				assertEqual(t, 0, original.Code)
+				assertEqual(t, 0, original.calls)
+				assertEqual(t, false, original.Flushed)
+			})
+
+			t.Run("flusher-only", func(t *testing.T) {
+				original := httptest.NewRecorder()
+				wrap := writer.wrap(original)
+				assertNoError(t, http.NewResponseController(wrap).Flush())
+				assertEqual(t, http.StatusOK, wrap.Status())
+				assertEqual(t, true, original.Flushed)
+			})
 		})
 	}
 }
