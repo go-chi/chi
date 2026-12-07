@@ -46,6 +46,11 @@ var (
 func URLFormat(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		// A parent router may already have removed the extension.
+		if format, _ := ctx.Value(URLFormatCtxKey).(string); format != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
 
 		var format string
 		path := r.URL.Path
