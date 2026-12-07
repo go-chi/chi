@@ -46,6 +46,16 @@ func TestCompressor(t *testing.T) {
 		w.Write([]byte("textstring"))
 	})
 
+	r.Get("/gethtml_case", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "Text/HTML")
+		w.Write([]byte("textstring"))
+	})
+
+	r.Get("/gethtml_whitespace", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html ; charset=utf-8")
+		w.Write([]byte("textstring"))
+	})
+
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
@@ -92,6 +102,18 @@ func TestCompressor(t *testing.T) {
 			acceptedEncodings: []string{"nop, gzip, deflate"},
 			expectedEncoding:  "nop",
 		},
+		{
+			name:              "case-insensitive content type",
+			path:              "/gethtml_case",
+			acceptedEncodings: []string{"gzip"},
+			expectedEncoding:  "gzip",
+		},
+		{
+			name:              "whitespace before parameter in content type",
+			path:              "/gethtml_whitespace",
+			acceptedEncodings: []string{"gzip"},
+			expectedEncoding:  "gzip",
+		},
 	}
 
 	for _, tc := range tests {
@@ -133,6 +155,113 @@ func TestCompressorDefaultTextTypes(t *testing.T) {
 	}
 }
 
+func TestCompressorRegistrationNormalization(t *testing.T) {
+	t.Run("mixed-case and whitespace custom type", func(t *testing.T) {
+		r := chi.NewRouter()
+		r.Use(NewCompressor(5, " Text/HTML ").Handler)
+		r.Get("/html", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("textstring"))
+		})
+		r.Get("/plain", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Write([]byte("textstring"))
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		resp, body := testRequestWithAcceptedEncodings(t, ts, "GET", "/html", "gzip")
+		if body != "textstring" {
+			t.Errorf("response text doesn't match; expected:%q, got:%q", "textstring", body)
+		}
+		if got := resp.Header.Get("Content-Encoding"); got != "gzip" {
+			t.Errorf("expected encoding %q but got %q", "gzip", got)
+		}
+
+		resp, body = testRequestWithAcceptedEncodings(t, ts, "GET", "/plain", "gzip")
+		if body != "textstring" {
+			t.Errorf("response text doesn't match; expected:%q, got:%q", "textstring", body)
+		}
+		if got := resp.Header.Get("Content-Encoding"); got != "" {
+			t.Errorf("expected encoding %q but got %q", "", got)
+		}
+	})
+
+	t.Run("uppercase wildcard", func(t *testing.T) {
+		r := chi.NewRouter()
+		r.Use(NewCompressor(5, "TEXT/*").Handler)
+		r.Get("/html", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("textstring"))
+		})
+		r.Get("/json", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte("textstring"))
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		resp, body := testRequestWithAcceptedEncodings(t, ts, "GET", "/html", "gzip")
+		if body != "textstring" {
+			t.Errorf("response text doesn't match; expected:%q, got:%q", "textstring", body)
+		}
+		if got := resp.Header.Get("Content-Encoding"); got != "gzip" {
+			t.Errorf("expected encoding %q but got %q", "gzip", got)
+		}
+
+		resp, body = testRequestWithAcceptedEncodings(t, ts, "GET", "/json", "gzip")
+		if body != "textstring" {
+			t.Errorf("response text doesn't match; expected:%q, got:%q", "textstring", body)
+		}
+		if got := resp.Header.Get("Content-Encoding"); got != "" {
+			t.Errorf("expected encoding %q but got %q", "", got)
+		}
+	})
+}
+
+func TestCompressorBlankRegistration(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		types       []string
+		contentType string
+		encoding    string
+	}{
+		{name: "blank registration", types: []string{" \t"}},
+		{name: "empty registration", types: []string{""}},
+		{name: "blank response type", types: []string{"", " "}, contentType: " \t"},
+		{name: "no default fallback", types: []string{"", " "}, contentType: "text/html"},
+		{name: "normalized match with blanks", types: []string{"", " \t", " Text/HTML "}, contentType: "Text/HTML ; charset=UTF-8", encoding: "gzip"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewCompressor(5, tt.types...).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.contentType != "" {
+					w.Header().Set("Content-Type", tt.contentType)
+				}
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, "textstring")
+			}))
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			resp := rec.Result()
+			if got := resp.Header.Get("Content-Encoding"); got != tt.encoding {
+				t.Errorf("Content-Encoding = %q, want %q", got, tt.encoding)
+			}
+			if got := resp.Header.Get("Content-Type"); got != tt.contentType {
+				t.Errorf("Content-Type = %q, want %q", got, tt.contentType)
+			}
+			if got := decodeResponseBody(t, resp); got != "textstring" {
+				t.Errorf("body = %q, want %q", got, "textstring")
+			}
+		})
+	}
+}
+
 func TestCompressorWildcards(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -156,6 +285,11 @@ func TestCompressorWildcards(t *testing.T) {
 			recover: "middleware/compress: Unsupported content-type wildcard pattern 'audio/*wav'. Only '<type>/*' supported",
 		},
 		{
+			name:    "invalid wildcard mixed case preserves caller input",
+			types:   []string{"Audio/*WAV"},
+			recover: "middleware/compress: Unsupported content-type wildcard pattern 'Audio/*WAV'. Only '<type>/*' supported",
+		},
+		{
 			name:    "invalid wildcard #2",
 			types:   []string{"application*/*"},
 			recover: "middleware/compress: Unsupported content-type wildcard pattern 'application*/*'. Only '<type>/*' supported",
@@ -176,10 +310,20 @@ func TestCompressorWildcards(t *testing.T) {
 			wcCount: 1,
 		},
 		{
+			name:    "uppercase wildcard",
+			types:   []string{"TEXT/*"},
+			wcCount: 1,
+		},
+		{
 			name:       "mixed",
 			types:      []string{"audio/wav", "text/*"},
 			typesCount: 1,
 			wcCount:    1,
+		},
+		{
+			name:       "mixed-case type with whitespace",
+			types:      []string{" Text/HTML "},
+			typesCount: 1,
 		},
 	}
 	for _, tt := range tests {

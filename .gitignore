@@ -1,3 +1,7 @@
 .idea
 *.sw?
 .vscode
+/FACTORY.md
+/factory.toml
+/factory.toml.sample
+/notes/
