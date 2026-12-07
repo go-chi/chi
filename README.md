@@ -309,9 +309,14 @@ func MyRequestHandler(w http.ResponseWriter, r *http.Request) {
 
 ### URL parameters
 
-chi's router parses and stores URL parameters right onto the request context. Here is
-an example of how to access URL params in your net/http handlers. And of course, middlewares
-are able to access the same information.
+Chi stores URL parameters in the request context as it matches routes. Middleware
+registered with `Use` on the root router runs before the match. For logging in
+that middleware, read the matched parameters after `next.ServeHTTP(w, r)` returns.
+To read a parameter before the endpoint handler runs, attach the middleware to
+the route with `With` or register the endpoint in an inline `Group` that uses the
+middleware.
+
+Here is an example of how to read a URL parameter in a `net/http` handler.
 
 ```go
 // HTTP handler accessing the url routing parameters.
