@@ -333,3 +333,100 @@ func TestPattern(t *testing.T) {
 		})
 	}
 }
+
+func TestRouteHeadersDeterministicPrecedence(t *testing.T) {
+	type rule struct {
+		key, pattern, name string
+	}
+	region := rule{"X-Region", "example.com", "region"}
+	origin := rule{"Origin", "https://example.com", "origin"}
+	wildcard := rule{"Origin", "*", "origin wildcard"}
+	for _, tt := range []struct {
+		name   string
+		rules  []rule
+		direct bool
+		want   string
+	}{
+		{"earlier key and first matching rule", []rule{region, origin, wildcard}, false, "origin"},
+		{"reverse key registration", []rule{origin, wildcard, region}, false, "origin"},
+		{"earlier key misses", []rule{{"Origin", "https://other.example", "other"}, region}, false, "region"},
+		{"Host and ordinary header", []rule{origin, {"Host", "example.com", "host"}}, false, "host"},
+		{"direct mixed-case keys", []rule{{"origin", origin.pattern, origin.name}, region}, true, "region"},
+		{"direct empty key", []rule{region, {"", "local", "empty key"}}, true, "empty key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var factories, handlers []string
+			hr := RouteHeaders()
+			for _, rule := range tt.rules {
+				middleware := func(next http.Handler) http.Handler {
+					factories = append(factories, rule.name)
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						handlers = append(handlers, rule.name)
+					})
+				}
+				if tt.direct {
+					hr[rule.key] = append(hr[rule.key], HeaderRoute{MatchOne: NewPattern(rule.pattern), Middleware: middleware})
+				} else {
+					hr.Route(rule.key, rule.pattern, middleware)
+				}
+			}
+			handler := hr.Handler(http.NotFoundHandler())
+			if len(factories) != 0 {
+				t.Fatalf("binding Handler called factories %v", factories)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = "example.com"
+			req.Header.Set("X-Region", "example.com")
+			req.Header.Set("Origin", "https://example.com")
+			req.Header.Set("", "local")
+			for i := 0; i < 100; i++ {
+				factories, handlers = factories[:0], handlers[:0]
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if len(factories) != 1 || factories[0] != tt.want || len(handlers) != 1 || handlers[0] != tt.want {
+					t.Fatalf("request %d called factories %v and handlers %v, want only %q", i, factories, handlers, tt.want)
+				}
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+				}
+			}
+		})
+	}
+}
+
+func TestRouteHeadersChangesAfterHandlerBinding(t *testing.T) {
+	respond := func(status int) func(http.Handler) http.Handler {
+		return New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+	}
+
+	hr := RouteHeaders()
+	handler := hr.Handler(http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Region", "local")
+	req.Header.Set("Origin", "https://example.com")
+	check := func(want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("status = %d, want %d", rec.Code, want)
+		}
+	}
+
+	check(http.StatusNotFound)
+	hr.Route("X-Region", "local", respond(http.StatusAccepted))
+	check(http.StatusAccepted)
+	hr.Route("Origin", "https://example.com", respond(http.StatusNoContent))
+	check(http.StatusNoContent)
+	hr["origin"][0].MatchOne = NewPattern("https://other.example")
+	check(http.StatusAccepted)
+	delete(hr, "x-region")
+	hr.RouteDefault(respond(http.StatusTemporaryRedirect))
+	check(http.StatusTemporaryRedirect)
+	hr.RouteDefault(respond(http.StatusGone))
+	check(http.StatusGone)
+	delete(hr, "*")
+	check(http.StatusNotFound)
+}

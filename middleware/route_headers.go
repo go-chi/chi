@@ -8,6 +8,11 @@ import (
 // RouteHeaders is a neat little header-based router that allows you to direct
 // the flow of a request through a middleware stack based on a request header.
 //
+// When multiple header keys have a matching rule, the lexicographically smallest
+// stored key wins. Within that key's group, the first matching rule wins.
+// Route and RouteAny store lowercase keys. Keys set directly in the HeaderRouter
+// map retain their spelling.
+//
 // Host rules match Request.Host, including any port. Use lowercase patterns
 // and include the port if it is present in the authority you want to match.
 // When upgrading from the earlier example, remove the rule that passes the
@@ -92,8 +97,12 @@ func (hr HeaderRouter) Handler(next http.Handler) http.Handler {
 			return
 		}
 
-		// find first matching header route, and continue
+		var bestKey string
+		var best *HeaderRoute
 		for header, matchers := range hr {
+			if best != nil && header >= bestKey {
+				continue
+			}
 			var headerValue string
 			if strings.EqualFold(header, "Host") {
 				headerValue = r.Host
@@ -104,12 +113,16 @@ func (hr HeaderRouter) Handler(next http.Handler) http.Handler {
 				continue
 			}
 			headerValue = strings.ToLower(headerValue)
-			for _, matcher := range matchers {
-				if matcher.IsMatch(headerValue) {
-					matcher.Middleware(next).ServeHTTP(w, r)
-					return
+			for i := range matchers {
+				if matchers[i].IsMatch(headerValue) {
+					bestKey, best = header, &matchers[i]
+					break
 				}
 			}
+		}
+		if best != nil {
+			best.Middleware(next).ServeHTTP(w, r)
+			return
 		}
 
 		// if no match, check for "*" default route
