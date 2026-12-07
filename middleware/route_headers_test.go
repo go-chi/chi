@@ -1,10 +1,13 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestRouteHeaders(t *testing.T) {
@@ -162,7 +165,7 @@ func TestRouteHeaders(t *testing.T) {
 		hr := RouteHeaders().
 			Route("Host", "example.com", func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					next.ServeHTTP(w, r)
+					t.Error("unexpected Host match")
 				})
 			})
 
@@ -197,6 +200,7 @@ func TestRouteHeadersHostWithPort(t *testing.T) {
 	}{
 		{"api.example.com:8080", http.StatusNoContent},
 		{"api.example.com", http.StatusNotFound},
+		{"api.example.com:8081", http.StatusNotFound},
 	} {
 		t.Run(tt.host, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -206,6 +210,98 @@ func TestRouteHeadersHostWithPort(t *testing.T) {
 
 			if rec.Code != tt.status {
 				t.Errorf("status = %d, want %d", rec.Code, tt.status)
+			}
+		})
+	}
+}
+
+func TestRouteHeadersHostAuthority(t *testing.T) {
+	respond := func(status int) func(http.Handler) http.Handler {
+		return New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := RouteHeaders().
+		RouteAny("Host", []string{"example.com", "*.example.net"}, respond(http.StatusNoContent)).
+		Route("X-Region", "local", respond(http.StatusAccepted)).
+		RouteDefault(respond(http.StatusNotFound)).
+		Handler(next)
+	direct := HeaderRouter{
+		"HoSt": {{MatchOne: NewPattern("example.com"), Middleware: respond(http.StatusNoContent)}},
+	}.Handler(next)
+
+	for _, tt := range []struct {
+		name       string
+		handler    http.Handler
+		host       string
+		hostHeader string
+		region     string
+		status     int
+	}{
+		{"authority wins", handler, "Example.COM", "other.example", "", http.StatusNoContent},
+		{"wildcard authority", handler, "deep.api.example.net", "", "", http.StatusNoContent},
+		{"port is part of authority", handler, "api.example.net:8080", "", "", http.StatusNotFound},
+		{"map-only Host is ignored", handler, "", "example.com", "", http.StatusNotFound},
+		{"ordinary header matches", handler, "other.example", "", "LOCAL", http.StatusAccepted},
+		{"ordinary header misses", handler, "other.example", "", "remote", http.StatusNotFound},
+		{"direct map key", direct, "example.com", "", "", http.StatusNoContent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = tt.host
+			if tt.hostHeader != "" {
+				req.Header.Set("Host", tt.hostHeader)
+			}
+			if tt.region != "" {
+				req.Header.Set("X-Region", tt.region)
+			}
+			rec := httptest.NewRecorder()
+			tt.handler.ServeHTTP(rec, req)
+
+			if rec.Code != tt.status {
+				t.Errorf("status = %d, want %d", rec.Code, tt.status)
+			}
+		})
+	}
+}
+
+func TestRouteHeadersSubdomainExample(t *testing.T) {
+	main := chi.NewRouter()
+	subdomain := chi.NewRouter()
+	main.Use(RouteHeaders().Route("Host", "*.example.com", New(subdomain)).Handler)
+	main.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "main")
+	})
+	subdomain.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "subdomain")
+	})
+
+	server := httptest.NewServer(main)
+	defer server.Close()
+	for _, tt := range []struct{ host, body string }{
+		{"api.example.com", "subdomain"},
+		{"example.com", "main"},
+	} {
+		t.Run(tt.host, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = tt.host
+			resp, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusOK || string(body) != tt.body {
+				t.Errorf("response = %d %q, want %d %q", resp.StatusCode, body, http.StatusOK, tt.body)
 			}
 		})
 	}
