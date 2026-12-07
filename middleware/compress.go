@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -264,7 +265,22 @@ func (c *Compressor) selectEncoder(h http.Header, w io.Writer) (io.Writer, strin
 
 func matchAcceptEncoding(accepted []string, encoding string) bool {
 	for _, v := range accepted {
-		if strings.Contains(v, encoding) {
+		parts := strings.Split(v, ";")
+		if strings.TrimSpace(parts[0]) != encoding {
+			continue
+		}
+		// RFC 9110: q=0 means the client refuses this encoding. The default
+		// when no q parameter is present is 1.
+		rejected := false
+		for _, param := range parts[1:] {
+			name, value, ok := strings.Cut(param, "=")
+			if ok && strings.TrimSpace(name) == "q" {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil && q == 0 {
+					rejected = true
+				}
+			}
+		}
+		if !rejected {
 			return true
 		}
 	}
