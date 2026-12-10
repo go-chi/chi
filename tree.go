@@ -912,7 +912,7 @@ func walk(r Routes, walkFn WalkFunc, parentRoute string, parentMw ...func(http.H
 			fullRoute = strings.ReplaceAll(fullRoute, "/*/", "/")
 
 			if chain, ok := handler.(*ChainHandler); ok {
-				if err := walkFn(method, fullRoute, chain.Endpoint, append(mws, chain.Middlewares...)...); err != nil {
+				if err := walkFn(method, fullRoute, chain.Endpoint, slices.Concat(mws, chain.Middlewares)...); err != nil {
 					return err
 				}
 			} else {

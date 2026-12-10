@@ -711,3 +711,54 @@ func TestWalkMiddlewaresAcrossGroupAndRoute(t *testing.T) {
 		}
 	}
 }
+
+// Walk must not change a middleware slice after it has passed it to walkFn:
+// a caller that keeps the slice for one method must still see that method's
+// middlewares after Walk visits another method of the same route.
+func TestWalkMiddlewaresNotShared(t *testing.T) {
+	mw := func(next http.Handler) http.Handler { return next }
+	getMw := func(next http.Handler) http.Handler { return next }
+	postMw := func(next http.Handler) http.Handler { return next }
+	handler := func(w http.ResponseWriter, r *http.Request) {}
+
+	r := NewRouter()
+	// Five middlewares leave the copied stack with spare capacity.
+	r.Use(mw, mw, mw, mw, mw)
+	r.With(getMw).Get("/", handler)
+	r.With(postMw).Post("/", handler)
+
+	got := map[string][]func(http.Handler) http.Handler{}
+	if err := Walk(r, func(method, route string, handler http.Handler, mws ...func(http.Handler) http.Handler) error {
+		got[method] = mws
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mwName := func(f func(http.Handler) http.Handler) string {
+		switch reflect.ValueOf(f).Pointer() {
+		case reflect.ValueOf(mw).Pointer():
+			return "mw"
+		case reflect.ValueOf(getMw).Pointer():
+			return "getMw"
+		case reflect.ValueOf(postMw).Pointer():
+			return "postMw"
+		default:
+			return "unknown"
+		}
+	}
+
+	want := map[string][]string{
+		http.MethodGet:  {"mw", "mw", "mw", "mw", "mw", "getMw"},
+		http.MethodPost: {"mw", "mw", "mw", "mw", "mw", "postMw"},
+	}
+	for method, wantMws := range want {
+		gotMws := make([]string, len(got[method]))
+		for i, m := range got[method] {
+			gotMws[i] = mwName(m)
+		}
+		if !slices.Equal(gotMws, wantMws) {
+			t.Fatalf("%s: expected middlewares %v, got %v", method, wantMws, gotMws)
+		}
+	}
+}
