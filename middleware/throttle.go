@@ -21,9 +21,11 @@ type ThrottleOpts struct {
 	// RetryAfterFn, if set, enables the Retry-After header on rejected requests.
 	// The result is rounded up to whole seconds and clamped at 0, because the
 	// header carries a non-negative integer (RFC 9110 section 10.2.3).
-	RetryAfterFn   func(ctxDone bool) time.Duration
-	Limit          int
-	BacklogLimit   int
+	RetryAfterFn func(ctxDone bool) time.Duration
+	Limit        int
+	BacklogLimit int
+	// BacklogTimeout is how long a queued request can wait for a processing slot.
+	// A zero timeout can expire immediately when all processing slots are busy.
 	BacklogTimeout time.Duration
 	StatusCode     int
 }
@@ -43,7 +45,19 @@ func ThrottleBacklog(limit, backlogLimit int, backlogTimeout time.Duration) func
 	return ThrottleWithOpts(ThrottleOpts{Limit: limit, BacklogLimit: backlogLimit, BacklogTimeout: backlogTimeout})
 }
 
-// ThrottleWithOpts is a middleware that limits number of currently processed requests using passed ThrottleOpts.
+// ThrottleWithOpts limits the number of requests processed concurrently.
+// It uses opts.BacklogTimeout as supplied, so omitting it sets a zero timeout.
+// A request uses a processing slot immediately if one is available. Otherwise,
+// a request admitted to the backlog waits for a slot, the timeout, or context
+// cancellation. If a slot and the timer become ready together, either can win.
+//
+// Supply a positive timeout to let queued requests wait for a slot:
+//
+//	ThrottleWithOpts(ThrottleOpts{
+//	    Limit:          10,
+//	    BacklogLimit:   50,
+//	    BacklogTimeout: 5 * time.Second,
+//	})
 func ThrottleWithOpts(opts ThrottleOpts) func(http.Handler) http.Handler {
 	if opts.Limit < 1 {
 		panic("chi/middleware: Throttle expects limit > 0")
