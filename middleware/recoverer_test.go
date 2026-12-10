@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,6 +73,29 @@ func TestRecovererNoColor(t *testing.T) {
 	// ANSI escape sequences start with \x1b[
 	if strings.Contains(buf.String(), "\x1b[") {
 		t.Fatal("Output should not contain ANSI color codes when NoColor is true")
+	}
+}
+
+func TestRecovererAfterInvalidStatus(t *testing.T) {
+	oldRecovererErrorWriter := recovererErrorWriter
+	defer func() { recovererErrorWriter = oldRecovererErrorWriter }()
+	recovererErrorWriter = &bytes.Buffer{}
+
+	var logs bytes.Buffer
+	r := chi.NewRouter()
+	r.Use(RequestLogger(&DefaultLogFormatter{Logger: log.New(&logs, "", 0), NoColor: true}))
+	r.Use(Recoverer)
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(0)
+	})
+
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	res, _ := testRequest(t, ts, "GET", "/", nil)
+	assertEqual(t, res.StatusCode, http.StatusInternalServerError)
+	if !strings.Contains(logs.String(), " - 500 ") {
+		t.Fatalf("expected status 500 in log, got %q", logs.String())
 	}
 }
 
