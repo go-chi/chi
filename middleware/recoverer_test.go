@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,8 +81,9 @@ func TestRecovererAfterInvalidStatus(t *testing.T) {
 	defer func() { recovererErrorWriter = oldRecovererErrorWriter }()
 	recovererErrorWriter = &bytes.Buffer{}
 
+	var logs bytes.Buffer
 	r := chi.NewRouter()
-	r.Use(RequestLogger(&DefaultLogFormatter{Logger: testPrintLogger{}, NoColor: true}))
+	r.Use(RequestLogger(&DefaultLogFormatter{Logger: log.New(&logs, "", 0), NoColor: true}))
 	r.Use(Recoverer)
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(0)
@@ -92,6 +94,9 @@ func TestRecovererAfterInvalidStatus(t *testing.T) {
 
 	res, _ := testRequest(t, ts, "GET", "/", nil)
 	assertEqual(t, res.StatusCode, http.StatusInternalServerError)
+	if !strings.Contains(logs.String(), " - 500 ") {
+		t.Fatalf("expected status 500 in log, got %q", logs.String())
+	}
 }
 
 func TestRecovererAbortHandler(t *testing.T) {
