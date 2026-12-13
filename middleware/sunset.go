@@ -24,9 +24,11 @@ func Sunset(sunsetAt time.Time, links ...string) func(http.Handler) http.Handler
 		panic("middleware.Sunset: sunsetAt must not be zero")
 	}
 
+	value := sunsetAt.UTC().Format(http.TimeFormat)
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Sunset", sunsetAt.UTC().Format(http.TimeFormat))
+			w.Header().Set("Sunset", value)
 
 			for _, link := range links {
 				w.Header().Add("Link", link)

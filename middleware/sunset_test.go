@@ -17,7 +17,7 @@ func TestSunset(t *testing.T) {
 
 		r := chi.NewRouter()
 
-		sunsetAt := time.Date(2025, 12, 24, 10, 20, 0, 0, time.UTC)
+		sunsetAt := time.Date(2025, 12, 24, 15, 50, 0, 0, time.FixedZone("UTC+05:30", 5*60*60+30*60))
 		r.Use(Sunset(sunsetAt))
 
 		var sunset, deprecation string
@@ -107,6 +107,19 @@ func TestSunset(t *testing.T) {
 		}()
 		Sunset(time.Time{})
 	})
+}
+
+func BenchmarkSunset(b *testing.B) {
+	handler := Sunset(time.Date(2025, 12, 24, 10, 20, 0, 0, time.UTC))(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		handler.ServeHTTP(w, req)
+	}
 }
 
 /**
