@@ -425,6 +425,7 @@ func TestTreeFindPattern(t *testing.T) {
 	tr.InsertRoute(mGET, "/pages/*", hStub1)
 	tr.InsertRoute(mGET, "/articles/{id}/*", hStub2)
 	tr.InsertRoute(mGET, "/articles/{slug}/{uid}/*", hStub3)
+	tr.InsertRoute(mGET, "/users/{id:[0-9]{2}}/*", hStub1)
 
 	if tr.findPattern("/pages") != false {
 		t.Errorf("find /pages failed")
@@ -443,6 +444,18 @@ func TestTreeFindPattern(t *testing.T) {
 	}
 	if tr.findPattern("/articles/{slug}/{uid}/*") == false {
 		t.Errorf("find /articles/{slug}/{uid}/* failed")
+	}
+	if tr.findPattern("/users/{id:[0-9]{2}}/*") == false {
+		t.Errorf("find /users/{id:[0-9]{2}}/* failed")
+	}
+	if tr.findPattern("/users/{id:[a-z]+}/*") != false {
+		t.Errorf("find /users/{id:[a-z]+}/* failed - should be false")
+	}
+	if tr.findPattern("/users/{id}/*") != false {
+		t.Errorf("find /users/{id}/* failed - should be false")
+	}
+	if tr.findPattern("/articles/{id:[0-9]+}/*") != false {
+		t.Errorf("find /articles/{id:[0-9]+}/* failed - should be false")
 	}
 }
 

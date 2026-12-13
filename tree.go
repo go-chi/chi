@@ -613,7 +613,14 @@ func (n *node) findPattern(pattern string) bool {
 			}
 
 		case ntParam, ntRegexp:
-			idx = strings.IndexByte(pattern, '}') + 1
+			// Look up the edge the same way InsertRoute does: by node type,
+			// tail and, for regexp nodes, the expression.
+			segTyp, _, segRexpat, segTail, _, segEndIdx := patNextSegment(pattern)
+			n = nn.getEdge(segTyp, pattern[0], segTail, segRexpat)
+			if n == nil {
+				continue
+			}
+			idx = segEndIdx
 
 		case ntCatchAll:
 			idx = longestPrefix(pattern, "*")

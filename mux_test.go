@@ -1513,6 +1513,52 @@ func TestMountingSimilarPattern(t *testing.T) {
 	}
 }
 
+func TestMountingDistinctParamPatterns(t *testing.T) {
+	r := NewRouter()
+	r.Route("/users/{id:[0-9]+}", func(r Router) {
+		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("id " + URLParam(r, "id")))
+		})
+	})
+	r.Route("/users/{slug:[a-z]+}", func(r Router) {
+		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("slug " + URLParam(r, "slug")))
+		})
+	})
+	r.Route("/users/{name}", func(r Router) {
+		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("name " + URLParam(r, "name")))
+		})
+	})
+
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	if _, body := testRequest(t, ts, "GET", "/users/123", nil); body != "id 123" {
+		t.Fatal(body)
+	}
+	if _, body := testRequest(t, ts, "GET", "/users/bob", nil); body != "slug bob" {
+		t.Fatal(body)
+	}
+	if _, body := testRequest(t, ts, "GET", "/users/Bob-1", nil); body != "name Bob-1" {
+		t.Fatal(body)
+	}
+}
+
+func TestMountingExistingRegexpPath(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("expected panic()")
+		}
+	}()
+
+	r := NewRouter()
+	r.Mount("/{year:[0-9]{4}}", http.HandlerFunc(handler))
+	r.Mount("/{year:[0-9]{4}}", http.HandlerFunc(handler))
+}
+
 // TestMountingSelf ensures Mount() panics instead of wiring a router (or an
 // inline mux derived from it via With()/Group(), which shares the same
 // underlying tree) back onto itself. Without this guard, any request that
