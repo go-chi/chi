@@ -498,6 +498,65 @@ func TestMuxNestedMethodNotAllowed(t *testing.T) {
 	}
 }
 
+func TestMuxNestedInlineNotFound(t *testing.T) {
+	trace := func(name string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				prev, _ := r.Context().Value(ctxKey{"trace"}).(string)
+				r = r.WithContext(context.WithValue(r.Context(), ctxKey{"trace"}, prev+" "+name))
+				next.ServeHTTP(w, r)
+			})
+		}
+	}
+
+	r := NewRouter()
+	r.Get("/hi", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("bye"))
+	})
+
+	sr := NewRouter()
+	sr.Get("/sub", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("sub"))
+	})
+	r.Mount("/admin", sr)
+
+	r.Group(func(r Router) {
+		r.Use(trace("outer"))
+		r.Group(func(r Router) {
+			r.Use(trace("inner"))
+			r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(404)
+				w.Write([]byte(fmt.Sprintf("custom 404%v", r.Context().Value(ctxKey{"trace"}))))
+			})
+			r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(405)
+				w.Write([]byte(fmt.Sprintf("custom 405%v", r.Context().Value(ctxKey{"trace"}))))
+			})
+		})
+	})
+
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	if _, body := testRequest(t, ts, "GET", "/hi", nil); body != "bye" {
+		t.Fatal(body)
+	}
+	if _, body := testRequest(t, ts, "GET", "/nothing-here", nil); body != "custom 404 outer inner" {
+		t.Fatal(body)
+	}
+	if _, body := testRequest(t, ts, "PUT", "/hi", nil); body != "custom 405 outer inner" {
+		t.Fatal(body)
+	}
+
+	// Sub-routers without their own handlers inherit them.
+	if _, body := testRequest(t, ts, "GET", "/admin/nope", nil); body != "custom 404 outer inner" {
+		t.Fatal(body)
+	}
+	if _, body := testRequest(t, ts, "PUT", "/admin/sub", nil); body != "custom 405 outer inner" {
+		t.Fatal(body)
+	}
+}
+
 func TestMuxComplicatedNotFound(t *testing.T) {
 	decorateRouter := func(r *Mux) {
 		// Root router with groups
