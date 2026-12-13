@@ -205,7 +205,11 @@ func (mx *Mux) NotFound(handlerFn http.HandlerFunc) {
 	m := mx
 	hFn := handlerFn
 	if mx.inline && mx.parent != nil {
-		m = mx.parent
+		// Inline muxes nest, e.g. a Group() inside a Group(), and all of
+		// them are served by the mux they derive from.
+		for m.inline && m.parent != nil {
+			m = m.parent
+		}
 		hFn = Chain(mx.middlewares...).HandlerFunc(hFn).ServeHTTP
 	}
 
@@ -225,7 +229,11 @@ func (mx *Mux) MethodNotAllowed(handlerFn http.HandlerFunc) {
 	m := mx
 	hFn := handlerFn
 	if mx.inline && mx.parent != nil {
-		m = mx.parent
+		// Inline muxes nest, e.g. a Group() inside a Group(), and all of
+		// them are served by the mux they derive from.
+		for m.inline && m.parent != nil {
+			m = m.parent
+		}
 		hFn = Chain(mx.middlewares...).HandlerFunc(hFn).ServeHTTP
 	}
 
