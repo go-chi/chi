@@ -53,6 +53,29 @@ func TestStripSlashes(t *testing.T) {
 	}
 }
 
+// Regression test for https://github.com/go-chi/chi/issues/798:
+// StripSlashes must not route on the decoded URL.Path, otherwise an encoded
+// slash (%2F) turns into a path separator and /abc%2Fefg/ no longer matches
+// the single-segment route /{name}.
+func TestStripSlashesEncodedPath(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(StripSlashes)
+
+	r.Get("/{name}", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(chi.URLParam(r, "name")))
+	})
+
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	if resp, body := testRequest(t, ts, "GET", "/abc%2Fefg", nil); resp.StatusCode != 200 || body != "abc%2Fefg" {
+		t.Fatalf("without trailing slash: got %d %q, want 200 %q", resp.StatusCode, body, "abc%2Fefg")
+	}
+	if resp, body := testRequest(t, ts, "GET", "/abc%2Fefg/", nil); resp.StatusCode != 200 || body != "abc%2Fefg" {
+		t.Fatalf("with trailing slash: got %d %q, want 200 %q", resp.StatusCode, body, "abc%2Fefg")
+	}
+}
+
 func TestStripSlashesInRoute(t *testing.T) {
 	r := chi.NewRouter()
 
