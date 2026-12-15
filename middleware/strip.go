@@ -17,13 +17,26 @@ func StripSlashes(next http.Handler) http.Handler {
 		rctx := chi.RouteContext(r.Context())
 		if rctx != nil && rctx.RoutePath != "" {
 			path = rctx.RoutePath
+		} else if r.URL.RawPath != "" {
+			// Prefer the encoded path, like CleanPath and the mux itself,
+			// so an encoded slash (%2F) is not mistaken for a path
+			// separator when the stripped path is routed on. See #798.
+			path = r.URL.RawPath
 		} else {
 			path = r.URL.Path
 		}
 		if len(path) > 1 && path[len(path)-1] == '/' {
 			newPath := path[:len(path)-1]
 			if rctx == nil {
-				r.URL.Path = newPath
+				// path may be the encoded RawPath, so strip the trailing
+				// slash from the decoded and encoded paths separately
+				// instead of copying one into the other.
+				if len(r.URL.Path) > 1 && r.URL.Path[len(r.URL.Path)-1] == '/' {
+					r.URL.Path = r.URL.Path[:len(r.URL.Path)-1]
+				}
+				if r.URL.RawPath != "" {
+					r.URL.RawPath = newPath
+				}
 			} else {
 				rctx.RoutePath = newPath
 			}
