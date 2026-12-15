@@ -22,6 +22,9 @@ func NewWrapResponseWriter(w http.ResponseWriter, protoMajor int) WrapResponseWr
 		if fl && ps {
 			return &http2FancyWriter{bw}
 		}
+		if ps {
+			return &pushWriter{bw}
+		}
 	} else {
 		_, hj := w.(http.Hijacker)
 		_, rf := w.(io.ReaderFrom)
@@ -204,6 +207,17 @@ func (f *httpFancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hj.Hijack()
 }
 
+// pushWriter preserves Push without exposing Flush when the original cannot flush.
+type pushWriter struct {
+	basicWriter
+}
+
+func (f *pushWriter) Push(target string, opts *http.PushOptions) error {
+	return f.basicWriter.ResponseWriter.(http.Pusher).Push(target, opts)
+}
+
+var _ http.Pusher = &pushWriter{}
+
 func (f *http2FancyWriter) Push(target string, opts *http.PushOptions) error {
 	return f.basicWriter.ResponseWriter.(http.Pusher).Push(target, opts)
 }
@@ -234,7 +248,7 @@ var _ http.Pusher = &http2FancyWriter{}
 var _ io.ReaderFrom = &httpFancyWriter{}
 
 // http2FancyWriter is a HTTP2 writer that additionally satisfies
-// http.Flusher, and io.ReaderFrom. It exists for the common case
+// http.Flusher and http.Pusher. It exists for the common case
 // of wrapping the http.ResponseWriter that package http gives you, in order to
 // make the proxied object support the full method set of the proxied object.
 type http2FancyWriter struct {
