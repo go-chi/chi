@@ -88,6 +88,21 @@ func TestRoutePattern(t *testing.T) {
 		t.Fatal("unexpected route pattern for root: " + p)
 	}
 
+	x.RoutePatterns = []string{"/users/"}
+	if p := x.RoutePattern(); p != "/users/" {
+		t.Fatal("unexpected route pattern for trailing slash route: " + p)
+	}
+
+	x.RoutePatterns = []string{"/v1/*", "/users/"}
+	if p := x.RoutePattern(); p != "/v1/users/" {
+		t.Fatal("unexpected route pattern for trailing slash subroute: " + p)
+	}
+
+	x.RoutePatterns = []string{"/v1/*", "/"}
+	if p := x.RoutePattern(); p != "/v1" {
+		t.Fatal("unexpected route pattern for subrouter root: " + p)
+	}
+
 	// Testing empty route pattern for nil context
 	var nilContext *Context
 	if p := nilContext.RoutePattern(); p != "" {
