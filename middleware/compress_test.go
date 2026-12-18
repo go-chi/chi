@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -519,4 +520,56 @@ func decodeResponseBody(t *testing.T, resp *http.Response) string {
 	reader.Close()
 
 	return string(respBody)
+}
+
+func TestCompressorPreservesByteRanges(t *testing.T) {
+	const payload = "0123456789"
+	handler := Compress(5, "text/plain")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "example.txt", time.Time{}, strings.NewReader(payload))
+	}))
+
+	t.Run("partial response", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("Accept-Encoding", "gzip")
+		request.Header.Set("Range", "bytes=2-5")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if got := recorder.Code; got != http.StatusPartialContent {
+			t.Errorf("status = %d, want %d", got, http.StatusPartialContent)
+		}
+		if got := recorder.Header().Get("Content-Range"); got != "bytes 2-5/10" {
+			t.Errorf("Content-Range = %q, want %q", got, "bytes 2-5/10")
+		}
+		if got := recorder.Header().Get("Content-Length"); got != "4" {
+			t.Errorf("Content-Length = %q, want 4", got)
+		}
+		if got := recorder.Header().Get("Content-Encoding"); got != "" {
+			t.Errorf("Content-Encoding = %q, want absent", got)
+		}
+		if got := recorder.Body.String(); got != payload[2:6] {
+			t.Errorf("body = %q, want %q", got, payload[2:6])
+		}
+	})
+
+	t.Run("full response", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("Accept-Encoding", "gzip")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if got := recorder.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", got)
+		}
+		reader, err := gzip.NewReader(recorder.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(body); got != payload {
+			t.Errorf("body = %q, want %q", got, payload)
+		}
+	})
 }

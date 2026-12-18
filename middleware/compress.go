@@ -407,6 +407,11 @@ func (cw *compressResponseWriter) WriteHeader(code int) {
 	cw.wroteHeader = true
 	defer cw.ResponseWriter.WriteHeader(code)
 
+	// Range offsets refer to the original representation, not a compressed slice.
+	if code == http.StatusPartialContent {
+		return
+	}
+
 	// Already compressed data?
 	if cw.Header().Get("Content-Encoding") != "" {
 		return
