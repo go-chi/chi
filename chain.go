@@ -1,6 +1,12 @@
 package chi
 
-import "net/http"
+import (
+	"net/http"
+	"reflect"
+	"sync"
+)
+
+var middlewareHandlers sync.Map
 
 // Chain returns a Middlewares type from a slice of middleware handlers.
 func Chain(middlewares ...func(http.Handler) http.Handler) Middlewares {
@@ -41,9 +47,22 @@ func chain(middlewares []func(http.Handler) http.Handler, endpoint http.Handler)
 
 	// Wrap the end handler with the middleware chain
 	h := middlewares[len(middlewares)-1](endpoint)
+	checkMiddlewareHandlerReuse(h)
 	for i := len(middlewares) - 2; i >= 0; i-- {
 		h = middlewares[i](h)
+		checkMiddlewareHandlerReuse(h)
 	}
 
 	return h
+}
+
+func checkMiddlewareHandlerReuse(h http.Handler) {
+	v := reflect.ValueOf(h)
+	if !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil() {
+		return
+	}
+
+	if _, loaded := middlewareHandlers.LoadOrStore(v.Pointer(), h); loaded {
+		panic("chi: middleware returned the same handler instance more than once")
+	}
 }
