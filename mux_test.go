@@ -432,6 +432,37 @@ func TestMethodNotAllowed(t *testing.T) {
 	})
 }
 
+type reusedMiddlewareHandler struct {
+	next http.Handler
+}
+
+func (h *reusedMiddlewareHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.next.ServeHTTP(w, r)
+}
+
+func TestGroupRejectsReusedMiddlewareHandler(t *testing.T) {
+	r := NewRouter()
+	middlewareHandler := &reusedMiddlewareHandler{}
+	middleware := func(next http.Handler) http.Handler {
+		middlewareHandler.next = next
+		return middlewareHandler
+	}
+
+	defer func() {
+		if got := recover(); got != "chi: middleware returned the same handler instance more than once" {
+			t.Fatal("expected a panic when middleware returns the same handler instance")
+		}
+	}()
+
+	r.Group(func(r Router) {
+		r.Use(middleware)
+		r.Get("/foo", func(http.ResponseWriter, *http.Request) {})
+		r.Group(func(r Router) {
+			r.Get("/bar", func(http.ResponseWriter, *http.Request) {})
+		})
+	})
+}
+
 func TestMuxNestedMethodNotAllowed(t *testing.T) {
 	r := NewRouter()
 	r.Get("/root", func(w http.ResponseWriter, r *http.Request) {
