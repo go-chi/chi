@@ -440,6 +440,7 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 			}
 
 			// serially loop through each node grouped by the tail delimiter
+			paramValuesLen := len(rctx.routeParams.Values)
 			for _, xn = range nds {
 				// label for param nodes is the delimiter byte
 				p := strings.IndexByte(xsearch, xn.tail)
@@ -451,7 +452,10 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 						continue
 					}
 				} else if ntyp == ntRegexp && p == 0 {
-					continue
+					if strings.HasPrefix(xsearch, "/") && (xn.rex == nil || !xn.rex.MatchString("")) {
+						xn = nil
+						continue
+					}
 				}
 
 				if strings.IndexByte(xsearch[:p], '/') != -1 {
@@ -503,7 +507,11 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 				xsearch = search
 			}
 
-			rctx.routeParams.Values = append(rctx.routeParams.Values, "")
+			if xn == nil {
+				rctx.routeParams.Values = rctx.routeParams.Values[:paramValuesLen]
+			} else {
+				rctx.routeParams.Values = append(rctx.routeParams.Values, "")
+			}
 
 		default:
 			// catch-all nodes
