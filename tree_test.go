@@ -394,6 +394,7 @@ func TestTreeRegexMatchWholeParam(t *testing.T) {
 	tr.InsertRoute(mGET, "/{id:[0-9]+}", hStub1)
 	tr.InsertRoute(mGET, "/{x:.+}/foo", hStub1)
 	tr.InsertRoute(mGET, "/{param:[0-9]*}/test", hStub1)
+	tr.InsertRoute(mGET, "/{segment:[a-z]+}/", hStub1)
 
 	tests := []struct {
 		expectedHandler http.Handler
@@ -406,6 +407,7 @@ func TestTreeRegexMatchWholeParam(t *testing.T) {
 		{url: "/a/foo", expectedHandler: hStub1},
 		{url: "//foo", expectedHandler: nil},
 		{url: "//test", expectedHandler: hStub1},
+		{url: "//", expectedHandler: nil},
 	}
 
 	for _, tc := range tests {
