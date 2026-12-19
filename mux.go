@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -529,10 +530,24 @@ func (mx *Mux) updateRouteHandler() {
 // methodNotAllowedHandler is a helper function to respond with a 405,
 // method not allowed. It sets the Allow header with the list of allowed
 // methods for the route.
+//
+// The methods are sorted once when the handler is built so the Allow header
+// has a stable order and the work is not repeated for every request: RFC 9110
+// asks servers to list the methods that the target resource supports, and
+// clients and caches compare Allow headers between responses. The caller
+// collects the methods by iterating the endpoint map of the matching node,
+// whose order Go randomizes per iteration, so they arrive here in an
+// unpredictable order.
 func methodNotAllowedHandler(methodsAllowed ...methodTyp) func(w http.ResponseWriter, r *http.Request) {
+	methods := make([]string, 0, len(methodsAllowed))
+	for _, m := range methodsAllowed {
+		methods = append(methods, reverseMethodMap[m])
+	}
+	slices.Sort(methods)
+
 	return func(w http.ResponseWriter, r *http.Request) {
-		for _, m := range methodsAllowed {
-			w.Header().Add("Allow", reverseMethodMap[m])
+		for _, method := range methods {
+			w.Header().Add("Allow", method)
 		}
 		w.WriteHeader(405)
 		w.Write(nil)

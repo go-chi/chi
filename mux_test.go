@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -430,6 +431,40 @@ func TestMethodNotAllowed(t *testing.T) {
 			t.Fatal("Allow header should contain 2 headers: GET, HEAD. Received: ", allowedMethods)
 		}
 	})
+}
+
+// The Allow header of a 405 response must be stable across responses: RFC 9110
+// section 10.2.1 asks servers to list the methods that the target resource
+// supports, and clients, caches and test suites compare Allow headers between
+// responses. The endpoint methods are collected from the endpoint map of the
+// matching node, whose iteration order Go randomizes per iteration, so writing
+// them in collection order made the header differ between responses to
+// identical requests.
+func TestMethodNotAllowedAllowHeaderStable(t *testing.T) {
+	r := NewRouter()
+
+	r.Get("/x", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("get")) })
+	r.Post("/x", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("post")) })
+	r.Put("/x", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("put")) })
+
+	seen := map[string]bool{}
+	for i := 0; i < 200; i++ {
+		req := httptest.NewRequest(http.MethodDelete, "/x", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != 405 {
+			t.Fatalf("expected 405, got %d", rec.Code)
+		}
+		seen[strings.Join(rec.Header().Values("Allow"), ",")] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("Allow header varied across 200 identical requests: %v", seen)
+	}
+	for allow := range seen {
+		if allow != "GET,POST,PUT" {
+			t.Fatalf("Allow header = %q, want %q", allow, "GET,POST,PUT")
+		}
+	}
 }
 
 func TestMuxNestedMethodNotAllowed(t *testing.T) {
