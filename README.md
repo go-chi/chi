@@ -235,8 +235,8 @@ type Router interface {
 	MethodNotAllowed(h http.HandlerFunc)
 }
 
-// Routes interface adds two methods for router traversal, which is also
-// used by the github.com/go-chi/docgen package to generate documentation for Routers.
+// Routes exposes router traversal and route lookup. The github.com/go-chi/docgen
+// package uses it to generate router documentation.
 type Routes interface {
 	// Routes returns the routing tree in an easily traversable structure.
 	Routes() []Route
@@ -248,6 +248,10 @@ type Routes interface {
 	// the method/path - similar to routing a http request, but without
 	// executing the handler thereafter.
 	Match(rctx *Context, method, path string) bool
+
+	// Find searches the routing tree for the pattern that matches
+	// the method/path.
+	Find(rctx *Context, method, path string) string
 }
 ```
 
