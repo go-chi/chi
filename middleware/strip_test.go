@@ -327,3 +327,81 @@ func TestRedirectSlashes_PreventBackslashRelativeOpenRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestRedirectSlashes_PreservePercentEncodedPath(t *testing.T) {
+	t.Parallel()
+
+	h := RedirectSlashes(http.NotFoundHandler())
+
+	tests := []struct {
+		name    string
+		target  string
+		wantLoc string
+	}{
+		{
+			name:    "encoded question mark",
+			target:  "/docs/a%3Fb/",
+			wantLoc: "/docs/a%3Fb",
+		},
+		{
+			name:    "encoded question mark with query",
+			target:  "/docs/a%3Fb/?x=1&y=2",
+			wantLoc: "/docs/a%3Fb?x=1&y=2",
+		},
+		{
+			name:    "encoded hash",
+			target:  "/docs/a%23b/",
+			wantLoc: "/docs/a%23b",
+		},
+		{
+			name:    "encoded percent",
+			target:  "/docs/100%25/",
+			wantLoc: "/docs/100%25",
+		},
+		{
+			name:    "encoded slash",
+			target:  "/docs/a%2Fb/",
+			wantLoc: "/docs/a%2Fb",
+		},
+		{
+			name:    "encoded slash and question mark with query",
+			target:  "/docs/a%2Fb%3Fc/?k=v",
+			wantLoc: "/docs/a%2Fb%3Fc?k=v",
+		},
+		{
+			name:    "lowercase encoded backslash still normalized",
+			target:  "/%5cevil.com/",
+			wantLoc: "/evil.com",
+		},
+		{
+			name:    "leading encoded slash still normalized",
+			target:  "/%2Fevil.com/",
+			wantLoc: "/evil.com",
+		},
+		{
+			name:    "leading lowercase encoded slash still normalized",
+			target:  "/%2fevil.com/",
+			wantLoc: "/evil.com",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.test"+tc.target, nil)
+			rr := httptest.NewRecorder()
+
+			h.ServeHTTP(rr, req)
+			res := rr.Result()
+			defer res.Body.Close()
+
+			if res.StatusCode != http.StatusMovedPermanently {
+				t.Fatalf("expected %d, got %d", http.StatusMovedPermanently, res.StatusCode)
+			}
+			if got := res.Header.Get("Location"); got != tc.wantLoc {
+				t.Fatalf("Location: got %q, want %q", got, tc.wantLoc)
+			}
+		})
+	}
+}
