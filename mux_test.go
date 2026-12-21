@@ -1929,6 +1929,50 @@ func TestQueryHTTPMethod(t *testing.T) {
 	}
 }
 
+func TestMuxMatchMountedAllocs(t *testing.T) {
+	r := NewRouter()
+	r.Route("/orgs/{org}", func(r Router) {
+		r.Route("/repos/{repo}", func(r Router) {
+			r.Get("/files/*", func(http.ResponseWriter, *http.Request) {})
+		})
+	})
+
+	ctx := NewRouteContext()
+	// AllocsPerRun warms up the context's parameter and pattern slices.
+	allocs := testing.AllocsPerRun(100, func() {
+		ctx.Reset()
+		if !r.Match(ctx, "GET", "/orgs/acme/repos/docs/files/a/b") {
+			t.Fatal("expected a match")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("Match with a reused context allocated %v times, want 0", allocs)
+	}
+	if ctx.RoutePath != "/files/a/b" || ctx.URLParam("*") != "a/b" || ctx.RoutePattern() != "/orgs/{org}/repos/{repo}/files/*" {
+		t.Fatalf("unexpected match context: %+v", ctx)
+	}
+}
+
+func TestMountAfterPathRewrite(t *testing.T) {
+	r := NewRouter()
+	rewrite := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Inline middleware runs after matching the mount.
+			r.URL.Path = "/api/other"
+			next.ServeHTTP(w, r)
+		})
+	}
+	r.With(rewrite).Mount("/api", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(RouteContext(r.Context()).RoutePath))
+	}))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/files", nil))
+	if got := w.Body.String(); got != "/files" {
+		t.Fatalf("got mounted path %q, want /files", got)
+	}
+}
+
 func TestMuxMatch(t *testing.T) {
 	r := NewRouter()
 	r.Get("/hi", func(w http.ResponseWriter, r *http.Request) {
