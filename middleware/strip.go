@@ -1,12 +1,14 @@
 package middleware
 
 import (
-	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
+
+var rawBackslashReplacer = strings.NewReplacer(`\`, `/`, `%5C`, `/`, `%5c`, `/`)
 
 // StripSlashes is a middleware that will match request paths with a trailing
 // slash, strip it from the path and continue routing through the mux, if a route
@@ -40,12 +42,13 @@ func StripSlashes(next http.Handler) http.Handler {
 // see https://github.com/go-chi/chi/issues/343
 func RedirectSlashes(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
-		var path string
+		var path, rawPath string
 		rctx := chi.RouteContext(r.Context())
 		if rctx != nil && rctx.RoutePath != "" {
 			path = rctx.RoutePath
 		} else {
 			path = r.URL.Path
+			rawPath = r.URL.RawPath
 		}
 
 		if len(path) > 1 && path[len(path)-1] == '/' {
@@ -54,12 +57,20 @@ func RedirectSlashes(next http.Handler) http.Handler {
 			path = strings.ReplaceAll(path, `\`, `/`)
 
 			// Collapse leading/trailing slashes and force a single leading slash.
-			path := "/" + strings.Trim(path, "/")
+			cleanPath := "/" + strings.Trim(path, "/")
 
-			if r.URL.RawQuery != "" {
-				path = fmt.Sprintf("%s?%s", path, r.URL.RawQuery)
+			var cleanRawPath string
+			if rawPath != "" && len(rawPath) > 1 && rawPath[len(rawPath)-1] == '/' {
+				rawPath = rawBackslashReplacer.Replace(rawPath)
+				cleanRawPath = "/" + strings.Trim(rawPath, "/")
 			}
-			http.Redirect(w, r, path, 301)
+
+			u := url.URL{
+				Path:     cleanPath,
+				RawPath:  cleanRawPath,
+				RawQuery: r.URL.RawQuery,
+			}
+			http.Redirect(w, r, u.String(), http.StatusMovedPermanently)
 			return
 		}
 
