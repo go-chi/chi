@@ -1,6 +1,7 @@
 package chi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -323,8 +324,12 @@ func (mx *Mux) Mount(pattern string, handler http.Handler) {
 	mountHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rctx := RouteContext(r.Context())
 
-		// shift the url path past the previous subrouter
-		rctx.RoutePath = mx.nextRoutePath(rctx)
+		// Shift the routing path past the mount.
+		path := rctx.RoutePath
+		if path == "" && r.URL != nil {
+			path = cmp.Or(r.URL.RawPath, r.URL.Path)
+		}
+		rctx.RoutePath = mx.nextRoutePath(rctx, path)
 
 		// reset the wildcard URLParam which connects the subrouter
 		n := len(rctx.URLParams.Keys) - 1
@@ -371,7 +376,7 @@ func (mx *Mux) Middlewares() Middlewares {
 // Note: the *Context state is updated during execution, so manage
 // the state carefully or make a NewRouteContext().
 func (mx *Mux) Match(rctx *Context, method, path string) bool {
-	return mx.Find(rctx, method, path) != ""
+	return mx.find(rctx, method, path, true) != ""
 }
 
 // Find searches the routing tree for the pattern that matches
@@ -380,31 +385,33 @@ func (mx *Mux) Match(rctx *Context, method, path string) bool {
 // Note: the *Context state is updated during execution, so manage
 // the state carefully or make a NewRouteContext().
 func (mx *Mux) Find(rctx *Context, method, path string) string {
+	return mx.find(rctx, method, path, false)
+}
+
+func (mx *Mux) find(rctx *Context, method, path string, matchOnly bool) string {
 	m, ok := methodMap[method]
 	if !ok {
 		return ""
 	}
 
 	node, _, _ := mx.tree.FindRoute(rctx, m, path)
-	pattern := rctx.routePattern
-
-	if node != nil {
-		if node.subroutes == nil {
-			e := node.endpoints[m]
-			return e.pattern
-		}
-
-		rctx.RoutePath = mx.nextRoutePath(rctx)
-		subPattern := node.subroutes.Find(rctx, method, rctx.RoutePath)
-		if subPattern == "" {
-			return ""
-		}
-
-		pattern = strings.TrimSuffix(pattern, "/*")
-		pattern += subPattern
+	if node == nil || node.subroutes == nil {
+		return rctx.routePattern
 	}
 
-	return pattern
+	pattern := rctx.routePattern
+	rctx.RoutePath = mx.nextRoutePath(rctx, path)
+
+	// Match only needs a non-empty leaf pattern. Keep calling Find on
+	// custom routers, which may implement their own lookup semantics.
+	if sub, ok := node.subroutes.(*Mux); matchOnly && ok {
+		return sub.find(rctx, method, rctx.RoutePath, true)
+	}
+	subPattern := node.subroutes.Find(rctx, method, rctx.RoutePath)
+	if matchOnly || subPattern == "" {
+		return subPattern
+	}
+	return strings.TrimSuffix(pattern, "/*") + subPattern
 }
 
 // NotFoundHandler returns the default Mux 404 responder whenever a route
@@ -498,13 +505,18 @@ func (mx *Mux) routeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (mx *Mux) nextRoutePath(rctx *Context) string {
-	routePath := "/"
+func (mx *Mux) nextRoutePath(rctx *Context, path string) string {
 	nx := len(rctx.routeParams.Keys) - 1 // index of last param in list
 	if nx >= 0 && rctx.routeParams.Keys[nx] == "*" && len(rctx.routeParams.Values) > nx {
-		routePath = "/" + rctx.routeParams.Values[nx]
+		tail := rctx.routeParams.Values[nx]
+		// Reuse the slash before the wildcard unless inline middleware
+		// changed the path after the mount was matched.
+		if prefix, ok := strings.CutSuffix(path, tail); ok && strings.HasSuffix(prefix, "/") {
+			return path[len(prefix)-1:]
+		}
+		return "/" + tail
 	}
-	return routePath
+	return "/"
 }
 
 // Recursively update data on child routers.
