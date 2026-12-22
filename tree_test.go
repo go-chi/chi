@@ -605,6 +605,51 @@ func TestWalkRouteWithHandlerAndSubrouter(t *testing.T) {
 	}
 }
 
+func TestWalkWildcardAlongsideMount(t *testing.T) {
+	mw := func(next http.Handler) http.Handler { return next }
+	handler := func(http.ResponseWriter, *http.Request) {}
+
+	for _, pattern := range []string{"/teams/{team}/*", "/teams/{id}/*"} {
+		for _, all := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/all=%t", pattern, all), func(t *testing.T) {
+				r := NewRouter()
+				r.With(mw).Route("/teams/{team}", func(r Router) {
+					r.Get("/", handler)
+				})
+
+				// The mount still serves its base path. Only that handler uses mw.
+				want := map[string]int{"GET /teams/{team}/": 1}
+				if all {
+					r.HandleFunc(pattern, handler)
+					for method := range methodMap {
+						want[method+" "+pattern] = 0
+					}
+				} else {
+					r.Options(pattern, handler)
+					want["OPTIONS "+pattern] = 0
+				}
+
+				err := Walk(r, func(method, route string, handler http.Handler, mws ...func(http.Handler) http.Handler) error {
+					key := method + " " + route
+					if n, ok := want[key]; !ok {
+						t.Errorf("unexpected route %s", key)
+					} else if len(mws) != n {
+						t.Errorf("%s has %d middlewares, want %d", key, len(mws), n)
+					}
+					delete(want, key)
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(want) != 0 {
+					t.Errorf("Walk missed routes (with middleware counts): %v", want)
+				}
+			})
+		}
+	}
+}
+
 // https://github.com/go-chi/chi/issues/830
 //
 // Routes() must not leak the synthetic stub handler Mount() installs on
