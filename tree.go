@@ -359,7 +359,9 @@ func (n *node) setEndpoint(method methodTyp, handler http.Handler, pattern strin
 	paramKeys := patParamKeys(pattern)
 
 	if method&mSTUB == mSTUB {
-		n.endpoints.Value(mSTUB).handler = handler
+		stub := n.endpoints.Value(mSTUB)
+		stub.handler = handler
+		stub.pattern = pattern
 	}
 	if method&mALL == mALL {
 		h := n.endpoints.Value(mALL)
@@ -659,13 +661,16 @@ func (n *node) routes() []Route {
 
 		for p, mh := range pats {
 			hs := make(map[string]http.Handler)
+			var mounted Routes
 
-			// Walk() reads Handlers["*"] for With() middleware when recursing
-			// into a subroute, so keep it there even if it's also the stub.
-			if mh[mALL] != nil && mh[mALL].handler != nil {
-				if subroutes != nil || !equalHandlers(mh[mALL].handler, stubHandler) {
-					hs["*"] = mh[mALL].handler
-				}
+			// A wildcard handler can share this node under different parameter
+			// names. Only the original mount pattern carries the subrouter and
+			// the inline middleware Walk reads from Handlers["*"].
+			if subroutes != nil && mh[mSTUB] != nil {
+				mounted = subroutes
+				hs["*"] = stubHandler
+			} else if h := mh[mALL]; h != nil && h.handler != nil && !equalHandlers(h.handler, stubHandler) {
+				hs["*"] = h.handler
 			}
 
 			for mt, h := range mh {
@@ -677,12 +682,11 @@ func (n *node) routes() []Route {
 				}
 			}
 
-			// Keep subroute nodes so Walk() can recurse; a stub-only leaf has nothing to report.
-			if len(hs) == 0 && subroutes == nil {
+			if len(hs) == 0 {
 				continue
 			}
 
-			rt := Route{subroutes, hs, p}
+			rt := Route{mounted, hs, p}
 			rts = append(rts, rt)
 		}
 
@@ -890,16 +894,15 @@ func walk(r Routes, walkFn WalkFunc, parentRoute string, parentMw ...func(http.H
 		mws := slices.Concat(parentMw, r.Middlewares())
 
 		if route.SubRoutes != nil {
-			if handler, ok := route.Handlers["*"]; ok {
-				if chain, ok := handler.(*ChainHandler); ok {
-					mws = append(mws, chain.Middlewares...)
-				}
+			// Direct methods on this wildcard don't run the mount's middleware.
+			mount := mws
+			if chain, ok := route.Handlers["*"].(*ChainHandler); ok {
+				mount = slices.Concat(mws, chain.Middlewares)
 			}
 
-			if err := walk(route.SubRoutes, walkFn, parentRoute+route.Pattern, mws...); err != nil {
+			if err := walk(route.SubRoutes, walkFn, parentRoute+route.Pattern, mount...); err != nil {
 				return err
 			}
-			continue
 		}
 
 		for method, handler := range route.Handlers {
