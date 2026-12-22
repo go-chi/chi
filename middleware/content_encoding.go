@@ -20,11 +20,19 @@ func AllowContentEncoding(contentEncoding ...string) func(next http.Handler) htt
 				next.ServeHTTP(w, r)
 				return
 			}
-			// All encodings in the request must be allowed
-			for _, encoding := range requestEncodings {
-				if _, ok := allowedEncodings[strings.TrimSpace(strings.ToLower(encoding))]; !ok {
-					w.WriteHeader(http.StatusUnsupportedMediaType)
-					return
+			// All encodings in the request must be allowed. A single
+			// Content-Encoding header may carry a comma-separated list
+			// (e.g. "gzip, deflate"), equivalent to repeated headers.
+			for _, header := range requestEncodings {
+				for _, encoding := range strings.Split(header, ",") {
+					encoding = strings.TrimSpace(strings.ToLower(encoding))
+					if encoding == "" {
+						continue
+					}
+					if _, ok := allowedEncodings[encoding]; !ok {
+						w.WriteHeader(http.StatusUnsupportedMediaType)
+						return
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
