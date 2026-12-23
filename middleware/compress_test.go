@@ -1,10 +1,12 @@
 package middleware
 
 import (
+	"bufio"
 	"compress/flate"
 	"compress/gzip"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -472,6 +474,61 @@ func TestCompressorWildcards(t *testing.T) {
 			}
 		})
 	}
+}
+
+type optionalMethodsResponseWriter struct {
+	*httptest.ResponseRecorder
+	pushed   bool
+	hijacked bool
+}
+
+func (w *optionalMethodsResponseWriter) Push(string, *http.PushOptions) error {
+	w.pushed = true
+	return nil
+}
+
+func (w *optionalMethodsResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.hijacked = true
+	return nil, nil, nil
+}
+
+func newCompressibleResponseWriter(w http.ResponseWriter) *compressResponseWriter {
+	cw := &compressResponseWriter{
+		ResponseWriter:   w,
+		w:                gzip.NewWriter(io.Discard),
+		contentTypes:     map[string]struct{}{"text/plain": {}},
+		contentWildcards: map[string]struct{}{},
+		encoding:         "gzip",
+	}
+	cw.Header().Set("Content-Type", "text/plain")
+	cw.WriteHeader(http.StatusOK)
+	return cw
+}
+
+func TestCompressResponseWriterOptionalMethodsUseUnderlyingWriter(t *testing.T) {
+	t.Run("Push", func(t *testing.T) {
+		w := &optionalMethodsResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+		cw := newCompressibleResponseWriter(w)
+
+		if err := cw.Push("/style.css", nil); err != nil {
+			t.Fatalf("Push returned an unexpected error: %v", err)
+		}
+		if !w.pushed {
+			t.Error("Push was not delegated to the underlying response writer")
+		}
+	})
+
+	t.Run("Hijack", func(t *testing.T) {
+		w := &optionalMethodsResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+		cw := newCompressibleResponseWriter(w)
+
+		if _, _, err := cw.Hijack(); err != nil {
+			t.Fatalf("Hijack returned an unexpected error: %v", err)
+		}
+		if !w.hijacked {
+			t.Error("Hijack was not delegated to the underlying response writer")
+		}
+	})
 }
 
 func testRequestWithAcceptedEncodings(t *testing.T, ts *httptest.Server, method, path string, encodings ...string) (*http.Response, string) {
