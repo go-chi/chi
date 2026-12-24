@@ -520,3 +520,57 @@ func decodeResponseBody(t *testing.T, resp *http.Response) string {
 
 	return string(respBody)
 }
+
+func TestCompressorResetContentHasNoBody(t *testing.T) {
+	h := Compress(5)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/reset" {
+			w.WriteHeader(http.StatusResetContent)
+			return
+		}
+		w.Write([]byte("textstring"))
+	}))
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	get := func(path string) (*http.Response, []byte) {
+		req, err := http.NewRequest("GET", ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Set Accept-Encoding explicitly so the transport does not transparently
+		// decompress the response and the raw body can be inspected.
+		req.Header.Set("Accept-Encoding", "gzip")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, body
+	}
+
+	resp, body := get("/reset")
+	if resp.StatusCode != http.StatusResetContent {
+		t.Errorf("expected status 205, got %d", resp.StatusCode)
+	}
+	if len(body) != 0 {
+		t.Errorf("expected 205 response to have no body, got %d bytes", len(body))
+	}
+	if enc := resp.Header.Get("Content-Encoding"); enc != "" {
+		t.Errorf("expected no Content-Encoding on 205 response, got %q", enc)
+	}
+
+	// A regular 200 response is still compressed.
+	resp, body = get("/")
+	if enc := resp.Header.Get("Content-Encoding"); enc != "gzip" {
+		t.Errorf("expected gzip encoding on 200 response, got %q", enc)
+	}
+	if len(body) == 0 || body[0] != 0x1f {
+		t.Errorf("expected gzip body on 200 response")
+	}
+}
