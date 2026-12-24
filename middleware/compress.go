@@ -412,6 +412,14 @@ func (cw *compressResponseWriter) WriteHeader(code int) {
 		return
 	}
 
+	// A 205 (Reset Content) response must not contain a message body
+	// (RFC 9110, Section 15.3.6). Compressing it would emit the encoder's
+	// header and footer as a body, so leave it unencoded.
+	if code == http.StatusResetContent {
+		cw.compressible = false
+		return
+	}
+
 	if !cw.isCompressible() {
 		cw.compressible = false
 		return
