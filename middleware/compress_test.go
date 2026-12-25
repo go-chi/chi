@@ -474,6 +474,64 @@ func TestCompressorWildcards(t *testing.T) {
 	}
 }
 
+// Compress must only close the encoder it writes to, never the ResponseWriter
+// that was passed to it.
+func TestCompressorDoesNotCloseUnderlyingWriter(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "page")
+	})
+	// text/html is not in this list, so this layer leaves the response alone.
+	passthrough := Compress(5, "application/json")(page)
+
+	t.Run("outer writer with a Close method", func(t *testing.T) {
+		for _, acceptEncoding := range []string{"", "gzip"} {
+			rec := httptest.NewRecorder()
+			w := &closeRecorder{ResponseWriter: rec}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", acceptEncoding)
+
+			passthrough.ServeHTTP(w, req)
+
+			if w.closed {
+				t.Errorf("Accept-Encoding %q: underlying ResponseWriter was closed", acceptEncoding)
+			}
+			if got := rec.Body.String(); got != "page" {
+				t.Errorf("Accept-Encoding %q: body = %q, want %q", acceptEncoding, got, "page")
+			}
+		}
+	})
+
+	t.Run("nested Compress", func(t *testing.T) {
+		footer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			passthrough.ServeHTTP(w, r)
+			if _, err := io.WriteString(w, " footer"); err != nil {
+				t.Errorf("write after inner Compress: %v", err)
+			}
+		})
+		ts := httptest.NewServer(Compress(5)(footer))
+		defer ts.Close()
+
+		resp, body := testRequestWithAcceptedEncodings(t, ts, http.MethodGet, "/", "gzip")
+		if got := resp.Header.Get("Content-Encoding"); got != "gzip" {
+			t.Errorf("Content-Encoding = %q, want gzip", got)
+		}
+		if body != "page footer" {
+			t.Errorf("body = %q, want %q", body, "page footer")
+		}
+	})
+}
+
+type closeRecorder struct {
+	http.ResponseWriter
+	closed bool
+}
+
+func (w *closeRecorder) Close() error {
+	w.closed = true
+	return nil
+}
+
 func testRequestWithAcceptedEncodings(t *testing.T, ts *httptest.Server, method, path string, encodings ...string) (*http.Response, string) {
 	req, err := http.NewRequest(method, ts.URL+path, nil)
 	if err != nil {
