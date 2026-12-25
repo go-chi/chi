@@ -212,7 +212,7 @@ func (mx *Mux) NotFound(handlerFn http.HandlerFunc) {
 	// Update the notFoundHandler from this point forward
 	m.notFoundHandler = hFn
 	m.updateSubRoutes(func(subMux *Mux) {
-		if subMux.notFoundHandler == nil {
+		if subMux.customNotFoundHandler() == nil {
 			subMux.NotFound(hFn)
 		}
 	})
@@ -232,7 +232,7 @@ func (mx *Mux) MethodNotAllowed(handlerFn http.HandlerFunc) {
 	// Update the methodNotAllowedHandler from this point forward
 	m.methodNotAllowedHandler = hFn
 	m.updateSubRoutes(func(subMux *Mux) {
-		if subMux.methodNotAllowedHandler == nil {
+		if subMux.customMethodNotAllowedHandler() == nil {
 			subMux.MethodNotAllowed(hFn)
 		}
 	})
@@ -256,7 +256,6 @@ func (mx *Mux) With(middlewares ...func(http.Handler) http.Handler) Router {
 
 	im := &Mux{
 		pool: mx.pool, inline: true, parent: mx, tree: mx.tree, middlewares: mws,
-		notFoundHandler: mx.notFoundHandler, methodNotAllowedHandler: mx.methodNotAllowedHandler,
 	}
 
 	return im
@@ -313,11 +312,15 @@ func (mx *Mux) Mount(pattern string, handler http.Handler) {
 		panic(fmt.Sprintf("chi: attempting to Mount() a router onto itself on '%s'", pattern))
 	}
 
-	if ok && subr.notFoundHandler == nil && mx.notFoundHandler != nil {
-		subr.NotFound(mx.notFoundHandler)
+	if ok && subr.customNotFoundHandler() == nil {
+		if h := mx.customNotFoundHandler(); h != nil {
+			subr.NotFound(h)
+		}
 	}
-	if ok && subr.methodNotAllowedHandler == nil && mx.methodNotAllowedHandler != nil {
-		subr.MethodNotAllowed(mx.methodNotAllowedHandler)
+	if ok && subr.customMethodNotAllowedHandler() == nil {
+		if h := mx.customMethodNotAllowedHandler(); h != nil {
+			subr.MethodNotAllowed(h)
+		}
 	}
 
 	mountHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -410,8 +413,8 @@ func (mx *Mux) Find(rctx *Context, method, path string) string {
 // NotFoundHandler returns the default Mux 404 responder whenever a route
 // cannot be found.
 func (mx *Mux) NotFoundHandler() http.HandlerFunc {
-	if mx.notFoundHandler != nil {
-		return mx.notFoundHandler
+	if h := mx.customNotFoundHandler(); h != nil {
+		return h
 	}
 	return http.NotFound
 }
@@ -419,10 +422,38 @@ func (mx *Mux) NotFoundHandler() http.HandlerFunc {
 // MethodNotAllowedHandler returns the default Mux 405 responder whenever
 // a method cannot be resolved for a route.
 func (mx *Mux) MethodNotAllowedHandler(methodsAllowed ...methodTyp) http.HandlerFunc {
-	if mx.methodNotAllowedHandler != nil {
-		return mx.methodNotAllowedHandler
+	if h := mx.customMethodNotAllowedHandler(); h != nil {
+		return h
 	}
 	return methodNotAllowedHandler(methodsAllowed...)
+}
+
+// customNotFoundHandler resolves the custom 404 handler from the mux or,
+// for inline muxes created via With()/Group(), its enclosing parent chain.
+func (mx *Mux) customNotFoundHandler() http.HandlerFunc {
+	for m := mx; m != nil; m = m.parent {
+		if m.notFoundHandler != nil {
+			return m.notFoundHandler
+		}
+		if !m.inline {
+			break
+		}
+	}
+	return nil
+}
+
+// customMethodNotAllowedHandler resolves the custom 405 handler from the mux or,
+// for inline muxes created via With()/Group(), its enclosing parent chain.
+func (mx *Mux) customMethodNotAllowedHandler() http.HandlerFunc {
+	for m := mx; m != nil; m = m.parent {
+		if m.methodNotAllowedHandler != nil {
+			return m.methodNotAllowedHandler
+		}
+		if !m.inline {
+			break
+		}
+	}
+	return nil
 }
 
 // handle registers a http.Handler in the routing tree for a particular http method
