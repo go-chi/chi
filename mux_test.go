@@ -590,6 +590,181 @@ func TestMuxComplicatedNotFound(t *testing.T) {
 	})
 }
 
+func TestMuxInlineErrorHandlers(t *testing.T) {
+	respond := func(code int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+			w.Write([]byte(body))
+		}
+	}
+	noopMW := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	t.Run("Group sets handlers before Route", func(t *testing.T) {
+		r := NewRouter()
+		r.Group(func(r Router) {
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r = r.WithContext(context.WithValue(r.Context(), ctxKey{"grp"}, "yes"))
+					next.ServeHTTP(w, r)
+				})
+			})
+			r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(fmt.Sprintf("group 404 %v", r.Context().Value(ctxKey{"grp"}))))
+			})
+			r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				w.Write([]byte(fmt.Sprintf("group 405 %v", r.Context().Value(ctxKey{"grp"}))))
+			})
+			r.Route("/admin", func(r Router) {
+				r.Get("/users", respond(http.StatusOK, "users"))
+			})
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		if resp, body := testRequest(t, ts, "GET", "/nope", nil); resp.StatusCode != 404 || body != "group 404 yes" {
+			t.Fatalf("GET /nope = %d %q, want 404 %q", resp.StatusCode, body, "group 404 yes")
+		}
+		if resp, body := testRequest(t, ts, "GET", "/admin/nope", nil); resp.StatusCode != 404 || body != "group 404 yes" {
+			t.Fatalf("GET /admin/nope = %d %q, want 404 %q", resp.StatusCode, body, "group 404 yes")
+		}
+		if resp, body := testRequest(t, ts, "PUT", "/admin/users", nil); resp.StatusCode != 405 || body != "group 405 yes" {
+			t.Fatalf("PUT /admin/users = %d %q, want 405 %q", resp.StatusCode, body, "group 405 yes")
+		}
+	})
+
+	t.Run("Group overrides earlier root handlers before Route", func(t *testing.T) {
+		r := NewRouter()
+		r.NotFound(respond(http.StatusNotFound, "old 404"))
+		r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "old 405"))
+
+		r.Group(func(r Router) {
+			r.NotFound(respond(http.StatusNotFound, "new 404"))
+			r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "new 405"))
+			r.Route("/admin", func(r Router) {
+				r.Get("/users", respond(http.StatusOK, "users"))
+			})
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		if resp, body := testRequest(t, ts, "GET", "/admin/nope", nil); resp.StatusCode != 404 || body != "new 404" {
+			t.Fatalf("GET /admin/nope = %d %q, want 404 %q", resp.StatusCode, body, "new 404")
+		}
+		if resp, body := testRequest(t, ts, "PUT", "/admin/users", nil); resp.StatusCode != 405 || body != "new 405" {
+			t.Fatalf("PUT /admin/users = %d %q, want 405 %q", resp.StatusCode, body, "new 405")
+		}
+	})
+
+	t.Run("With created before root sets handlers", func(t *testing.T) {
+		r := NewRouter()
+		with := r.With(noopMW)
+		r.NotFound(respond(http.StatusNotFound, "root 404"))
+		r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "root 405"))
+		with.Route("/admin", func(r Router) {
+			r.Get("/users", respond(http.StatusOK, "users"))
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		if resp, body := testRequest(t, ts, "GET", "/admin/nope", nil); resp.StatusCode != 404 || body != "root 404" {
+			t.Fatalf("GET /admin/nope = %d %q, want 404 %q", resp.StatusCode, body, "root 404")
+		}
+		if resp, body := testRequest(t, ts, "PUT", "/admin/users", nil); resp.StatusCode != 405 || body != "root 405" {
+			t.Fatalf("PUT /admin/users = %d %q, want 405 %q", resp.StatusCode, body, "root 405")
+		}
+	})
+
+	t.Run("With created before root clears handlers", func(t *testing.T) {
+		r := NewRouter()
+		r.NotFound(respond(http.StatusNotFound, "stale 404"))
+		r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "stale 405"))
+		with := r.With(noopMW)
+		r.NotFound(nil)
+		r.MethodNotAllowed(nil)
+		with.Route("/admin", func(r Router) {
+			r.Get("/users", respond(http.StatusOK, "users"))
+		})
+
+		ts := httptest.NewServer(r)
+		defer ts.Close()
+
+		if resp, body := testRequest(t, ts, "GET", "/admin/nope", nil); resp.StatusCode != 404 || body != "404 page not found\n" {
+			t.Fatalf("GET /admin/nope = %d %q, want default 404", resp.StatusCode, body)
+		}
+		if resp, body := testRequest(t, ts, "PUT", "/admin/users", nil); resp.StatusCode != 405 || body != "" {
+			t.Fatalf("PUT /admin/users = %d %q, want default empty 405", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("inline mux served directly uses updated handlers", func(t *testing.T) {
+		r := NewRouter()
+		with := r.With(noopMW)
+		with.NotFound(respond(http.StatusNotFound, "inline 404"))
+		with.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "inline 405"))
+		with.Get("/hi", respond(http.StatusOK, "hi"))
+
+		ts := httptest.NewServer(with)
+		defer ts.Close()
+
+		if resp, body := testRequest(t, ts, "GET", "/nope", nil); resp.StatusCode != 404 || body != "inline 404" {
+			t.Fatalf("GET /nope = %d %q, want 404 %q", resp.StatusCode, body, "inline 404")
+		}
+		if resp, body := testRequest(t, ts, "PUT", "/hi", nil); resp.StatusCode != 405 || body != "inline 405" {
+			t.Fatalf("PUT /hi = %d %q, want 405 %q", resp.StatusCode, body, "inline 405")
+		}
+	})
+
+	t.Run("mounting another router's inline mux preserves its custom handlers", func(t *testing.T) {
+		for _, otherOrder := range []string{"before-with", "after-with"} {
+			for _, parentOrder := range []string{"pre", "post"} {
+				t.Run(otherOrder+"/"+parentOrder, func(t *testing.T) {
+					other := NewRouter()
+					if otherOrder == "before-with" {
+						other.NotFound(respond(http.StatusNotFound, "other 404"))
+						other.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "other 405"))
+					}
+					otherWith := other.With(noopMW)
+					otherWith.Get("/hi", respond(http.StatusOK, "hi"))
+					if otherOrder == "after-with" {
+						other.NotFound(respond(http.StatusNotFound, "other 404"))
+						other.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "other 405"))
+					}
+
+					r := NewRouter()
+					if parentOrder == "pre" {
+						r.NotFound(respond(http.StatusNotFound, "root 404"))
+						r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "root 405"))
+					}
+					r.Mount("/other", otherWith)
+					if parentOrder == "post" {
+						r.NotFound(respond(http.StatusNotFound, "root 404"))
+						r.MethodNotAllowed(respond(http.StatusMethodNotAllowed, "root 405"))
+					}
+
+					ts := httptest.NewServer(r)
+					defer ts.Close()
+
+					if resp, body := testRequest(t, ts, "GET", "/other/nope", nil); resp.StatusCode != 404 || body != "other 404" {
+						t.Fatalf("GET /other/nope = %d %q, want 404 %q", resp.StatusCode, body, "other 404")
+					}
+					if resp, body := testRequest(t, ts, "PUT", "/other/hi", nil); resp.StatusCode != 405 || body != "other 405" {
+						t.Fatalf("PUT /other/hi = %d %q, want 405 %q", resp.StatusCode, body, "other 405")
+					}
+				})
+			}
+		}
+	})
+}
+
 func TestMuxWith(t *testing.T) {
 	var cmwInit1, cmwHandler1 uint64
 	var cmwInit2, cmwHandler2 uint64
