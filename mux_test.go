@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -239,6 +240,42 @@ func TestMuxMounts(t *testing.T) {
 	}
 	if _, body := testRequest(t, ts, "GET", "/sharing/aBc/share/twitter", nil); body != "/aBc/share/twitter" {
 		t.Fatal(body)
+	}
+}
+
+func TestMuxMountDoesNotExposeSyntheticWildcard(t *testing.T) {
+	sub := NewRouter()
+	sub.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		ctx := RouteContext(r.Context())
+		if got := URLParam(r, "id"); got != "123" {
+			t.Errorf("URLParam(\"id\") = %q, want %q", got, "123")
+		}
+		if got, want := ctx.URLParams.Keys, []string{"id"}; !slices.Equal(got, want) {
+			t.Errorf("URLParams.Keys = %v, want %v", got, want)
+		}
+	})
+
+	r := NewRouter()
+	r.Mount("/base/{id}", sub)
+
+	recorder := httptest.NewRecorder()
+	r.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/base/123/", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("mounted request status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	wildcard := NewRouter()
+	wildcard.Get("/*", func(w http.ResponseWriter, r *http.Request) {
+		if got := URLParam(r, "*"); got != "path/to/file" {
+			t.Errorf("URLParam(\"*\") = %q, want %q", got, "path/to/file")
+		}
+	})
+	r.Mount("/files", wildcard)
+
+	recorder = httptest.NewRecorder()
+	r.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/files/path/to/file", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("mounted wildcard request status = %d, want %d", recorder.Code, http.StatusOK)
 	}
 }
 
