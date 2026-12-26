@@ -1,8 +1,8 @@
 package middleware
 
 import (
-	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"fmt"
 	"io"
 	"net/http"
@@ -507,7 +507,12 @@ func decodeResponseBody(t *testing.T, resp *http.Response) string {
 			t.Fatal(err)
 		}
 	case "deflate":
-		reader = flate.NewReader(resp.Body)
+		// HTTP deflate includes the zlib wrapper (RFC 9110, section 8.4.1.2).
+		var err error
+		reader, err = zlib.NewReader(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
 	default:
 		reader = resp.Body
 	}
