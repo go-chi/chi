@@ -326,10 +326,13 @@ func (mx *Mux) Mount(pattern string, handler http.Handler) {
 		// shift the url path past the previous subrouter
 		rctx.RoutePath = mx.nextRoutePath(rctx)
 
-		// reset the wildcard URLParam which connects the subrouter
+		// Remove the synthetic wildcard URLParam which connects the subrouter.
+		// It is an implementation detail of Mount and is not a parameter from
+		// either the parent or child router.
 		n := len(rctx.URLParams.Keys) - 1
 		if n >= 0 && rctx.URLParams.Keys[n] == "*" && len(rctx.URLParams.Values) > n {
-			rctx.URLParams.Values[n] = ""
+			rctx.URLParams.Keys = rctx.URLParams.Keys[:n]
+			rctx.URLParams.Values = rctx.URLParams.Values[:n]
 		}
 
 		handler.ServeHTTP(w, r)
