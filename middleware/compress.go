@@ -2,8 +2,8 @@ package middleware
 
 import (
 	"bufio"
-	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"fmt"
 	"io"
@@ -496,7 +496,7 @@ func encoderGzip(w io.Writer, level int) io.Writer {
 }
 
 func encoderDeflate(w io.Writer, level int) io.Writer {
-	dw, err := flate.NewWriter(w, level)
+	dw, err := zlib.NewWriterLevel(w, level)
 	if err != nil {
 		return nil
 	}
