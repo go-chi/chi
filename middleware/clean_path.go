@@ -13,12 +13,12 @@ func CleanPath(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rctx := chi.RouteContext(r.Context())
 
-		routePath := rctx.RoutePath
-		if routePath == "" {
+		if rctx == nil {
+			r.URL.Path = path.Clean(r.URL.Path)
+		} else if rctx.RoutePath == "" {
+			routePath := r.URL.Path
 			if r.URL.RawPath != "" {
 				routePath = r.URL.RawPath
-			} else {
-				routePath = r.URL.Path
 			}
 			rctx.RoutePath = path.Clean(routePath)
 		}
