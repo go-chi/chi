@@ -816,6 +816,9 @@ func patParamKeys(pattern string) []string {
 			}
 		}
 		paramKeys = append(paramKeys, paramKey)
+		if e < len(pat) && (pat[e] == '{' || pat[e] == '*') {
+			panic(fmt.Sprintf("chi: routing pattern '%s' contains adjacent parameters", pattern))
+		}
 		pat = pat[e:]
 	}
 }
