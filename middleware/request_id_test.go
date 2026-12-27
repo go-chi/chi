@@ -69,3 +69,31 @@ func TestRequestID(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatRequestID(t *testing.T) {
+	for _, n := range []uint64{0, 1, 999999, 1000000, ^uint64(0)} {
+		want := fmt.Sprintf("%s-%06d", prefix, n)
+		if got := formatRequestID(n); got != want {
+			t.Errorf("request ID = %q, want %q", got, want)
+		}
+	}
+}
+
+func BenchmarkRequestID(b *testing.B) {
+	handler := RequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_ = GetReqID(r.Context())
+	}))
+	for _, name := range []string{"generated", "supplied"} {
+		b.Run(name, func(b *testing.B) {
+			req := httptest.NewRequest("GET", "/", nil)
+			if name == "supplied" {
+				req.Header.Set(RequestIDHeader, "trace-id")
+			}
+			w := httptest.NewRecorder()
+			b.ReportAllocs()
+			for b.Loop() {
+				handler.ServeHTTP(w, req)
+			}
+		})
+	}
+}
