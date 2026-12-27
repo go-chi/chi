@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -430,6 +431,43 @@ func TestMethodNotAllowed(t *testing.T) {
 			t.Fatal("Allow header should contain 2 headers: GET, HEAD. Received: ", allowedMethods)
 		}
 	})
+}
+
+func TestCustomMethodNotAllowedIncludesAllow(t *testing.T) {
+	r := NewRouter()
+	r.Get("/items", func(http.ResponseWriter, *http.Request) {})
+	r.Put("/items", func(http.ResponseWriter, *http.Request) {})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/items", nil))
+
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+	got := rec.Header().Values("Allow")
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"GET", "PUT"}) {
+		t.Fatalf("Allow = %v, want [GET PUT]", got)
+	}
+}
+
+func TestCustomMethodNotAllowedPreservesAllow(t *testing.T) {
+	r := NewRouter()
+	r.Get("/items", func(http.ResponseWriter, *http.Request) {})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", "CUSTOM")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/items", nil))
+
+	if got := rec.Header().Get("Allow"); got != "CUSTOM" {
+		t.Fatalf("Allow = %q, want CUSTOM", got)
+	}
 }
 
 func TestMuxNestedMethodNotAllowed(t *testing.T) {

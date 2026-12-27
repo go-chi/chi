@@ -420,7 +420,16 @@ func (mx *Mux) NotFoundHandler() http.HandlerFunc {
 // a method cannot be resolved for a route.
 func (mx *Mux) MethodNotAllowedHandler(methodsAllowed ...methodTyp) http.HandlerFunc {
 	if mx.methodNotAllowedHandler != nil {
-		return mx.methodNotAllowedHandler
+		return func(w http.ResponseWriter, r *http.Request) {
+			// RFC 9110 requires a 405 response to include the Allow header.
+			// Preserve a value explicitly set by the custom handler.
+			if len(w.Header().Values("Allow")) == 0 {
+				for _, m := range methodsAllowed {
+					w.Header().Add("Allow", reverseMethodMap[m])
+				}
+			}
+			mx.methodNotAllowedHandler(w, r)
+		}
 	}
 	return methodNotAllowedHandler(methodsAllowed...)
 }
