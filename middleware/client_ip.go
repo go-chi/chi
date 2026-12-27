@@ -242,6 +242,9 @@ func GetClientIP(ctx context.Context) string {
 // set; use [netip.Addr.IsValid] to check. Useful when you need typed work —
 // prefix containment, Is4/Is6, etc. — without re-parsing the string.
 func GetClientIPAddr(ctx context.Context) netip.Addr {
+	if ctx == nil {
+		return netip.Addr{}
+	}
 	ip, _ := ctx.Value(clientIPCtxKey).(netip.Addr)
 	return ip
 }
