@@ -1618,6 +1618,17 @@ func TestMuxWildcardRouteCheckTwo(t *testing.T) {
 	r.Get("/*/wildcard/{must}/be/at/end", handler)
 }
 
+func TestMuxAdjacentParamsPanic(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("expected panic()")
+		}
+	}()
+
+	r := NewRouter()
+	r.Get("/x/{id}{value}", func(w http.ResponseWriter, r *http.Request) {})
+}
+
 func TestMuxRegexp(t *testing.T) {
 	r := NewRouter()
 	r.Route("/{param:[0-9]*}/test", func(r Router) {
