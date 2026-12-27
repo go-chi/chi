@@ -11,6 +11,10 @@ func GetHead(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "HEAD" {
 			rctx := chi.RouteContext(r.Context())
+			if rctx == nil || rctx.Routes == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
 			routePath := rctx.RoutePath
 			if routePath == "" {
 				if r.URL.RawPath != "" {
