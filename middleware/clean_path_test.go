@@ -21,3 +21,20 @@ func TestCleanPath(t *testing.T) {
 		t.Errorf("clean path: unexpected response code: %v", w.Result().StatusCode)
 	}
 }
+
+func TestCleanPathWithoutRouteContext(t *testing.T) {
+	handler := CleanPath(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.Path, "/users/1"; got != want {
+			t.Errorf("clean path: got %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/users////1", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("clean path: unexpected response code: %v", rec.Code)
+	}
+}
