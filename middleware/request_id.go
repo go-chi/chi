@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -69,13 +70,19 @@ func RequestID(next http.Handler) http.Handler {
 		ctx := r.Context()
 		requestID := r.Header.Get(RequestIDHeader)
 		if requestID == "" {
-			myid := reqid.Add(1)
-			requestID = fmt.Sprintf("%s-%06d", prefix, myid)
+			requestID = formatRequestID(reqid.Add(1))
 		}
 		ctx = context.WithValue(ctx, RequestIDKey, requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 	return http.HandlerFunc(fn)
+}
+
+func formatRequestID(id uint64) string {
+	const padding = "000000"
+	var buf [20]byte
+	digits := strconv.AppendUint(buf[:0], id, 10)
+	return prefix + "-" + padding[:max(0, len(padding)-len(digits))] + string(digits)
 }
 
 // GetReqID returns a request ID from the given context if one is present.
