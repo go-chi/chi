@@ -34,6 +34,11 @@ const (
 var mALL = mCONNECT | mDELETE | mGET | mHEAD |
 	mOPTIONS | mPATCH | mPOST | mPUT | mQUERY | mTRACE
 
+// mAllEndpoint identifies the endpoint stored for routes registered for every
+// method. It must remain stable when RegisterMethod extends mALL.
+const mAllEndpoint methodTyp = mCONNECT | mDELETE | mGET | mHEAD |
+	mOPTIONS | mPATCH | mPOST | mPUT | mQUERY | mTRACE
+
 // methodQuery is the HTTP QUERY method (RFC 10008), a safe, idempotent
 // method that conveys a request body. It is defined here until net/http
 // provides an equivalent constant, at which point this is a 1-1 swap.
@@ -362,7 +367,7 @@ func (n *node) setEndpoint(method methodTyp, handler http.Handler, pattern strin
 		n.endpoints.Value(mSTUB).handler = handler
 	}
 	if method&mALL == mALL {
-		h := n.endpoints.Value(mALL)
+		h := n.endpoints.Value(mAllEndpoint)
 		h.handler = handler
 		h.pattern = pattern
 		h.paramKeys = paramKeys
@@ -397,12 +402,19 @@ func (n *node) FindRoute(rctx *Context, method methodTyp, path string) (*node, e
 	rctx.URLParams.Values = append(rctx.URLParams.Values, rctx.routeParams.Values...)
 
 	// Record the routing pattern in the request lifecycle
-	if rn.endpoints[method].pattern != "" {
-		rctx.routePattern = rn.endpoints[method].pattern
+	h := rn.endpoints[method]
+	if h == nil {
+		h = rn.endpoints[mAllEndpoint]
+	}
+	if h != nil && h.pattern != "" {
+		rctx.routePattern = h.pattern
 		rctx.RoutePatterns = append(rctx.RoutePatterns, rctx.routePattern)
 	}
 
-	return rn, rn.endpoints, rn.endpoints[method].handler
+	if h == nil {
+		return rn, rn.endpoints, nil
+	}
+	return rn, rn.endpoints, h.handler
 }
 
 // Recursive edge traversal by checking all nodeTyp groups along the way.
@@ -472,13 +484,16 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 				if len(xsearch) == 0 {
 					if xn.isLeaf() {
 						h := xn.endpoints[method]
+						if h == nil {
+							h = xn.endpoints[mAllEndpoint]
+						}
 						if h != nil && h.handler != nil {
 							rctx.routeParams.Keys = append(rctx.routeParams.Keys, h.paramKeys...)
 							return xn
 						}
 
 						for endpoints := range xn.endpoints {
-							if endpoints == mALL || endpoints == mSTUB {
+							if endpoints == mAllEndpoint || endpoints == mSTUB {
 								continue
 							}
 							if !slices.Contains(rctx.methodsAllowed, endpoints) {
@@ -520,13 +535,16 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 		if len(xsearch) == 0 {
 			if xn.isLeaf() {
 				h := xn.endpoints[method]
+				if h == nil {
+					h = xn.endpoints[mAllEndpoint]
+				}
 				if h != nil && h.handler != nil {
 					rctx.routeParams.Keys = append(rctx.routeParams.Keys, h.paramKeys...)
 					return xn
 				}
 
 				for endpoints := range xn.endpoints {
-					if endpoints == mALL || endpoints == mSTUB {
+					if endpoints == mAllEndpoint || endpoints == mSTUB {
 						continue
 					}
 					if !slices.Contains(rctx.methodsAllowed, endpoints) {
@@ -662,9 +680,9 @@ func (n *node) routes() []Route {
 
 			// Walk() reads Handlers["*"] for With() middleware when recursing
 			// into a subroute, so keep it there even if it's also the stub.
-			if mh[mALL] != nil && mh[mALL].handler != nil {
-				if subroutes != nil || !equalHandlers(mh[mALL].handler, stubHandler) {
-					hs["*"] = mh[mALL].handler
+			if mh[mAllEndpoint] != nil && mh[mAllEndpoint].handler != nil {
+				if subroutes != nil || !equalHandlers(mh[mAllEndpoint].handler, stubHandler) {
+					hs["*"] = mh[mAllEndpoint].handler
 				}
 			}
 

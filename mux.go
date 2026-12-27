@@ -391,6 +391,12 @@ func (mx *Mux) Find(rctx *Context, method, path string) string {
 	if node != nil {
 		if node.subroutes == nil {
 			e := node.endpoints[m]
+			if e == nil {
+				e = node.endpoints[mAllEndpoint]
+			}
+			if e == nil {
+				return ""
+			}
 			return e.pattern
 		}
 

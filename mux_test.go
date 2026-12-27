@@ -1833,9 +1833,24 @@ func TestEscapedURLParams(t *testing.T) {
 }
 
 func TestCustomHTTPMethod(t *testing.T) {
+	lateRouter := NewRouter()
+	lateRouter.Handle("/any", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// A Handle route must also pick up methods registered after it.
 	// first we must register this method to be accepted, then we
 	// can define method handlers on the router below
 	RegisterMethod("BOO")
+
+	if got := lateRouter.Find(NewRouteContext(), "BOO", "/any"); got != "/any" {
+		t.Fatalf("Find(%q, %q) = %q, want %q", "BOO", "/any", got, "/any")
+	}
+	recorder := httptest.NewRecorder()
+	lateRouter.ServeHTTP(recorder, httptest.NewRequest("BOO", "/any", nil))
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("Handle route status = %d, want %d (Allow: %q)", recorder.Code, http.StatusNoContent, recorder.Header().Get("Allow"))
+	}
 
 	r := NewRouter()
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
