@@ -389,6 +389,15 @@ func TestGetClientIPAddr_Unset(t *testing.T) {
 	}
 }
 
+func TestGetClientIPAddr_NilContext(t *testing.T) {
+	if got := GetClientIP(nil); got != "" {
+		t.Errorf("GetClientIP on nil ctx: want %q, got %q", "", got)
+	}
+	if got := GetClientIPAddr(nil); got.IsValid() {
+		t.Errorf("GetClientIPAddr on nil ctx: want zero, got %v", got)
+	}
+}
+
 func TestGetClientIPAddr_RoundTrip(t *testing.T) {
 	var gotStr string
 	var gotAddr netip.Addr
