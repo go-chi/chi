@@ -468,6 +468,7 @@ func (mx *Mux) routeHTTP(w http.ResponseWriter, r *http.Request) {
 			routePath = "/"
 		}
 	}
+	rctx.unescapeParams = r.URL.RawPath != "" && routePath == r.URL.RawPath
 
 	// Check if method is supported by chi
 	if rctx.RouteMethod == "" {

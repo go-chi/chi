@@ -7,6 +7,7 @@ package chi
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -405,6 +406,20 @@ func (n *node) FindRoute(rctx *Context, method methodTyp, path string) (*node, e
 	return rn, rn.endpoints, rn.endpoints[method].handler
 }
 
+// unescapeParamValue PathUnescapes a captured parameter value when the route
+// search ran on the escaped request path (see Mux.routeHTTP). Values captured
+// from the already-decoded path are returned verbatim, so an encoded "%252F"
+// in the request URL is not unescaped twice.
+func unescapeParamValue(rctx *Context, value string) string {
+	if !rctx.unescapeParams {
+		return value
+	}
+	if unescaped, err := url.PathUnescape(value); err == nil {
+		return unescaped
+	}
+	return value
+}
+
 // Recursive edge traversal by checking all nodeTyp groups along the way.
 // It's like searching through a multi-dimensional radix trie.
 func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
@@ -466,7 +481,7 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 				}
 
 				prevlen := len(rctx.routeParams.Values)
-				rctx.routeParams.Values = append(rctx.routeParams.Values, xsearch[:p])
+				rctx.routeParams.Values = append(rctx.routeParams.Values, unescapeParamValue(rctx, xsearch[:p]))
 				xsearch = xsearch[p:]
 
 				if len(xsearch) == 0 {
@@ -507,7 +522,7 @@ func (n *node) findRoute(rctx *Context, method methodTyp, path string) *node {
 
 		default:
 			// catch-all nodes
-			rctx.routeParams.Values = append(rctx.routeParams.Values, search)
+			rctx.routeParams.Values = append(rctx.routeParams.Values, unescapeParamValue(rctx, search))
 			xn = nds[0]
 			xsearch = ""
 		}
