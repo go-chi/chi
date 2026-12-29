@@ -1802,7 +1802,7 @@ func TestEscapedURLParams(t *testing.T) {
 			return
 		}
 		identifier := URLParam(r, "identifier")
-		if identifier != "http:%2f%2fexample.com%2fimage.png" {
+		if identifier != "http://example.com/image.png" {
 			t.Errorf("identifier path parameter incorrect %s", identifier)
 			return
 		}
@@ -1829,6 +1829,41 @@ func TestEscapedURLParams(t *testing.T) {
 
 	if _, body := testRequest(t, ts, "GET", "/api/http:%2f%2fexample.com%2fimage.png/full/max/0/color.png", nil); body != "success" {
 		t.Fatal(body)
+	}
+}
+
+func TestEscapedURLParamConsistency(t *testing.T) {
+	// Captured parameters are always unescaped, whether or not the escaped
+	// value contains a slash (#570). A literal "%2F" sent as "%252F" must
+	// not be unescaped twice.
+	cases := []struct{ path, want string }{
+		{"/%27%2F", `'/`},
+		{"/%27", `'`},
+		{"/%252F", `%2F`},
+		{"/plain", `plain`},
+	}
+	for _, tc := range cases {
+		m := NewRouter()
+		m.Get("/{value}", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(URLParam(r, "value")))
+		})
+		ts := httptest.NewServer(m)
+		_, body := testRequest(t, ts, "GET", tc.path, nil)
+		ts.Close()
+		if body != tc.want {
+			t.Errorf("GET %s: URLParam=%q want %q", tc.path, body, tc.want)
+		}
+	}
+
+	m := NewRouter()
+	m.Get("/*", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(URLParam(r, "*")))
+	})
+	ts := httptest.NewServer(m)
+	defer ts.Close()
+	_, body := testRequest(t, ts, "GET", "/a%2Fb/c", nil)
+	if body != "a/b/c" {
+		t.Errorf("wildcard: got %q want %q", body, "a/b/c")
 	}
 }
 

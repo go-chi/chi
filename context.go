@@ -63,6 +63,12 @@ type Context struct {
 	// intentionally unexported so it can't be tampered.
 	routeParams RouteParams
 
+	// unescapeParams instructs the routing tree to PathUnescape captured
+	// parameter values. It is set when the route search runs on the
+	// escaped request path (URL.RawPath), and cleared otherwise so values
+	// captured from the already-decoded URL.Path are not unescaped twice.
+	unescapeParams bool
+
 	// The endpoint routing pattern that matched the request URI path
 	// or `RoutePath` of the current sub-router. This value will update
 	// during the lifecycle of a request passing through a stack of
@@ -88,6 +94,7 @@ func (x *Context) Reset() {
 	x.URLParams.Values = x.URLParams.Values[:0]
 
 	x.routePattern = ""
+	x.unescapeParams = false
 	x.routeParams.Keys = x.routeParams.Keys[:0]
 	x.routeParams.Values = x.routeParams.Values[:0]
 	x.methodNotAllowed = false
