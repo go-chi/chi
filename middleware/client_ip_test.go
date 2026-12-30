@@ -264,6 +264,14 @@ func TestClientIPFromXFFTrustedProxies(t *testing.T) {
 		// position, so they're ignored.
 		{"spoof_prepend_ignored", 2, []string{"6.6.6.6, 1.1.1.1, 2.2.2.2, 3.3.3.3"}, "2.2.2.2"},
 
+		// Count too high: yields "" without client XFF, but selects an
+		// attacker-supplied entry when XFF is forged (count 2 on a 1-proxy chain).
+		{"count_too_high_no_forged_xff", 2, []string{"203.0.113.7"}, ""},
+		{"count_too_high_forged_xff_spoofs", 2, []string{"1.2.3.4, 203.0.113.7"}, "1.2.3.4"},
+
+		// Count too low: selects a trusted proxy IP rather than the client IP.
+		{"count_too_low_returns_proxy_ip", 1, []string{"1.2.3.4, 203.0.113.7, 198.51.100.1"}, "198.51.100.1"},
+
 		// Bad parse at the target position: no IP set (don't accept garbage as client IP).
 		{"bad_parse_at_position", 2, []string{"garbage, 2.2.2.2"}, ""},
 
