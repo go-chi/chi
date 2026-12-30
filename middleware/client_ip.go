@@ -165,10 +165,12 @@ func ClientIPFromXFF(trustedIPPrefixes ...string) func(http.Handler) http.Handle
 //	Two proxies  (Cloudflare → ALB, CloudFront → ALB) .............. 2
 //	Three proxies (CDN → API gateway → LB) ......................... 3
 //
-// VERIFY BEFORE GOING LIVE: send a request from a known IP and confirm
-// [GetClientIP] returns that IP. If it returns a proxy IP, your count is
-// too LOW — a client can spoof their IP, fix immediately. If it returns
-// "", your count is too HIGH — no leak, but no client IP either.
+// VERIFY BEFORE GOING LIVE: from a known IP, send one request without
+// X-Forwarded-For and one with a forged "X-Forwarded-For: 1.2.3.4", and
+// confirm [GetClientIP] returns your known IP for both. If it returns a
+// proxy IP, your count is too LOW — clients share the proxy's IP. If it
+// returns "" for the first request and 1.2.3.4 for the second, your count
+// is too HIGH — a client can spoof their IP, fix immediately.
 //
 // This middleware reads ONLY X-Forwarded-For; it does not inspect
 // r.RemoteAddr. Guarantee at the network layer (security group / firewall)
