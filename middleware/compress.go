@@ -424,6 +424,13 @@ func (cw *compressResponseWriter) WriteHeader(code int) {
 
 		// The content-length after compression is unknown
 		cw.Header().Del("Content-Length")
+
+		// The compressed body is not byte-for-byte the one the handler described,
+		// so it can't share its strong ETag or be resumed with a range of it.
+		if etag := cw.Header().Get("ETag"); strings.HasPrefix(etag, `"`) {
+			cw.Header().Set("ETag", "W/"+etag)
+		}
+		cw.Header().Del("Accept-Ranges")
 	}
 }
 

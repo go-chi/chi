@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -519,4 +520,70 @@ func decodeResponseBody(t *testing.T, resp *http.Response) string {
 	reader.Close()
 
 	return string(respBody)
+}
+
+func TestCompressorETag(t *testing.T) {
+	body := strings.Repeat("hello chi\n", 500)
+
+	tests := []struct {
+		name           string
+		etag           string
+		acceptEncoding string
+		expectedETag   string
+		expectedRanges string
+	}{
+		{"strong ETag is weakened when compressed", `"v1"`, "gzip", `W/"v1"`, ""},
+		{"weak ETag is kept when compressed", `W/"v1"`, "gzip", `W/"v1"`, ""},
+		{"no ETag is added", "", "gzip", "", ""},
+		{"strong ETag is kept when not compressed", `"v1"`, "", `"v1"`, "bytes"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Compress(5)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.etag != "" {
+					w.Header().Set("ETag", tc.etag)
+				}
+				http.ServeContent(w, r, "file.txt", time.Time{}, strings.NewReader(body))
+			}))
+
+			get := func(header, value string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest("GET", "/", nil)
+				r.Header.Set("Accept-Encoding", tc.acceptEncoding)
+				if header != "" {
+					r.Header.Set(header, value)
+				}
+				if header == "If-Range" {
+					r.Header.Set("Range", "bytes=10-")
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				return w
+			}
+
+			w := get("", "")
+			if got := w.Header().Get("ETag"); got != tc.expectedETag {
+				t.Errorf("expected ETag %q but got %q", tc.expectedETag, got)
+			}
+			if got := w.Header().Get("Accept-Ranges"); got != tc.expectedRanges {
+				t.Errorf("expected Accept-Ranges %q but got %q", tc.expectedRanges, got)
+			}
+			if tc.expectedETag == "" {
+				return
+			}
+
+			if got := get("If-None-Match", tc.expectedETag).Code; got != http.StatusNotModified {
+				t.Errorf("expected the ETag to revalidate with 304 but got %d", got)
+			}
+
+			// Resuming a compressed download must restart it, not append raw bytes.
+			expectedCode := http.StatusOK
+			if tc.acceptEncoding == "" {
+				expectedCode = http.StatusPartialContent
+			}
+			if got := get("If-Range", tc.expectedETag).Code; got != expectedCode {
+				t.Errorf("expected status %d for If-Range but got %d", expectedCode, got)
+			}
+		})
+	}
 }
