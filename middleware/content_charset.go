@@ -35,6 +35,11 @@ func ContentCharset(charsets ...string) func(next http.Handler) http.Handler {
 
 // Check the content encoding against a list of acceptable values.
 func contentEncoding(ce string, charsets ...string) bool {
+	// Both MIME parsing and the fallback require a semicolon before a charset.
+	if !strings.Contains(ce, ";") {
+		return slices.Contains(charsets, "")
+	}
+
 	_, params, err := mime.ParseMediaType(ce)
 	if err == nil {
 		return slices.Contains(charsets, strings.ToLower(params["charset"]))
