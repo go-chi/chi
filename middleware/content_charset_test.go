@@ -179,6 +179,8 @@ func TestContentCharsetMediaParameters(t *testing.T) {
 		{"missing charset disallowed", `text/plain; note="charset=utf-8"`, []string{"UTF-8"}, http.StatusUnsupportedMediaType},
 		{"unsupported quoted charset", `text/plain; charset="latin-1"`, []string{"UTF-8", ""}, http.StatusUnsupportedMediaType},
 		{"unquoted control", `text/plain; charset=UTF-8`, []string{"UTF-8"}, http.StatusAccepted},
+		{"malformed without parameters", "not a media type", []string{""}, http.StatusAccepted},
+		{"charset without separator", "text/plain charset=utf-8", []string{"utf-8"}, http.StatusUnsupportedMediaType},
 		{"missing header control", "", []string{"UTF-8", ""}, http.StatusAccepted},
 		{"no allowed charset", `text/plain; charset="utf-8"`, nil, http.StatusUnsupportedMediaType},
 	}
@@ -212,6 +214,35 @@ func TestContentCharsetMediaParameters(t *testing.T) {
 			}
 			if want := tc.want == http.StatusAccepted; called != want {
 				t.Errorf("handler called = %t, want %t", called, want)
+			}
+		})
+	}
+}
+
+func BenchmarkContentCharset(b *testing.B) {
+	for _, tc := range []struct {
+		name, header string
+	}{
+		{"JSON", "application/json"},
+		{"WithCharset", "application/json; charset=utf-8"},
+		{"Quoted", `text/plain; charset="UTF-8"`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			r := chi.NewRouter()
+			r.Use(ContentCharset("utf-8", ""))
+			calls := 0
+			r.Post("/", func(w http.ResponseWriter, r *http.Request) {
+				calls++
+			})
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+			req.Header.Set("Content-Type", tc.header)
+			w := httptest.NewRecorder()
+			b.ReportAllocs()
+			for b.Loop() {
+				r.ServeHTTP(w, req)
+			}
+			if calls != b.N {
+				b.Fatalf("handler called %d times, want %d", calls, b.N)
 			}
 		})
 	}
