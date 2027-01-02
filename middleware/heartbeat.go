@@ -15,7 +15,9 @@ func Heartbeat(endpoint string) func(http.Handler) http.Handler {
 			if (r.Method == "GET" || r.Method == "HEAD") && strings.EqualFold(r.URL.Path, endpoint) {
 				w.Header().Set("Content-Type", "text/plain")
 				w.WriteHeader(http.StatusOK)
-				w.Write([]byte("."))
+				if r.Method != http.MethodHead {
+					w.Write([]byte("."))
+				}
 				return
 			}
 			h.ServeHTTP(w, r)
